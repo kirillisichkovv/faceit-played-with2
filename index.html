@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FACEIT Played-With Finder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#121214;--panel:#1b1b1f;--panel2:#222228;--line:#2c2c33;--ink:#ececf0;--mute:#9a9aa8;--acc:#ff5500;--win:#3ccf7a;--loss:#ff4d5e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif}
+a{color:var(--acc)}
+header{border-bottom:3px solid var(--acc);padding:16px max(4vw,16px);display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#0d0d0f}
+h1{font:700 30px/1.05 "Barlow Condensed",sans-serif;margin:0}
+h1 b{color:var(--acc)}
+h2{font:700 26px/1.1 "Barlow Condensed",sans-serif;margin:0}
+main{max-width:1200px;margin:0 auto;padding:22px max(4vw,16px) 60px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+label{display:block;font-size:14px;color:var(--mute);margin:0 0 6px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink);background:#0e0e11;border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:44px}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;cursor:pointer;white-space:nowrap}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.grow{flex:1 1 260px}.grow input{width:100%}
+.hint{color:var(--mute);font-size:14px;margin:10px 0 0}
+.err{color:var(--loss);margin:10px 0 0}
+.hidden{display:none!important}
+#meBar{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.av{width:44px;height:44px;border-radius:8px;background:var(--panel2);object-fit:cover;flex:none}
+.av.big{width:64px;height:64px}
+#meBar .who{flex:1 1 200px}
+#meBar .who b{font-size:18px}
+#search{margin:20px 0 14px}
+#q{width:100%;font-size:18px;min-height:52px;padding-left:44px;background:#0e0e11 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%239a9aa8' stroke-width='2'%3E%3Ccircle cx='8.5' cy='8.5' r='6'/%3E%3Cpath d='M13 13l5 5'/%3E%3C/svg%3E") 14px center no-repeat}
+.grid{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+#list{display:flex;flex-direction:column;gap:6px;max-height:75vh;overflow:auto;padding-right:2px}
+.pl{display:flex;gap:10px;align-items:center;text-align:left;width:100%;background:var(--panel);border:1px solid var(--line);color:var(--ink);font-weight:400;padding:10px 12px;border-radius:8px}
+.pl:hover{border-color:#44444d}.pl.on{border-color:var(--acc);background:#24181a}
+.pl .n{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl .s{font-size:13px;color:var(--mute)}
+.pl .c{margin-left:auto;font:700 22px "Barlow Condensed",sans-serif;color:var(--acc)}
+.pl mark{background:none;color:var(--acc)}
+.listhead{font-size:13px;color:var(--mute);margin:0 0 8px}
+.notice{background:var(--panel2);border-left:3px solid var(--acc);padding:12px 14px;border-radius:6px;margin:0 0 12px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.tile{background:var(--panel2);border-radius:8px;padding:10px 12px}
+.tile .v{font:700 28px/1.1 "Barlow Condensed",sans-serif}
+.tile .k{font-size:13px;color:var(--mute)}
+.aka{color:var(--mute);font-size:14px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{font-weight:500;color:var(--mute);font-size:13px;text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.W{color:var(--win);font-weight:600}.L{color:var(--loss);font-weight:600}
+.tag{font-size:12px;padding:2px 7px;border-radius:99px;background:#2b3b30;color:#9fe8bb}
+.tag.vs{background:#3d2328;color:#ffb3bc}
+.empty{color:var(--mute);padding:30px 10px;text-align:center}
+#status{color:var(--mute);font-size:14px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes s{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1><b>FACEIT</b> Played-With Finder</h1>
+  <span id="status"></span>
+</header>
+<main>
+
+  <section id="setup" class="card">
+    <h2>Whose matches?</h2>
+    <p class="hint" style="margin:4px 0 14px">Enter <b>your</b> FACEIT nickname or profile link. Your full match history is loaded once and kept in this browser; later visits only fetch new matches.</p>
+    <form id="meForm" class="row">
+      <div class="grow"><label for="meIn">Your nickname or profile link</label><input id="meIn" autocomplete="off" placeholder="e.g. s1mple or https://www.faceit.com/en/players/s1mple"></div>
+      <div><label for="game">Game</label><select id="game"><option value="cs2">CS2</option><option value="csgo">CS:GO</option></select></div>
+      <button id="meBtn" type="submit">Load my matches</button>
+    </form>
+    <div id="meSug"></div>
+    <p id="meErr" class="err hidden"></p>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="card" id="meBar">
+      <img class="av" id="meAv" alt="">
+      <div class="who"><b id="meNick"></b><div class="hint" id="meInfo" style="margin:0"></div></div>
+      <button class="ghost" id="refresh" type="button">Check for new matches</button>
+      <button class="ghost" id="change" type="button">Change player</button>
+    </div>
+
+    <form id="search">
+      <label for="q">Search a player — approximate nickname, exact nickname, or FACEIT profile link (press Enter to also check FACEIT)</label>
+      <input id="q" autocomplete="off" spellcheck="false" placeholder="e.g.  n1k0  ·  xXdragonXx  ·  https://www.faceit.com/en/players/...">
+    </form>
+
+    <div class="grid">
+      <div>
+        <p class="listhead" id="listHead"></p>
+        <div id="list"></div>
+      </div>
+      <div id="detail" class="card"><div class="empty">Pick a player on the left to see every match you played together.</div></div>
+    </div>
+  </section>
+
+</main>
+<script>
+{
+const START = 1388534400; // 2014-01-01, so FACEIT doesn't default to "last month"
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
+};
+const S = { me:null, game:'cs2', matches:[], index:new Map(), sel:null, stats:new Map(), token:0, statLimit:40 };
+
+/* ---------- API ---------- */
+async function api(p, params = {}) {
+  const q = new URLSearchParams(params).toString();
+  const url = '/api/faceit?p=' + p + (q ? '&' + q : '');
+  for (let i = 0; i < 5; i++) {
+    let r;
+    try { r = await fetch(url); }
+    catch { throw new Error('Could not reach the server. Check your connection and try again.'); }
+    if (r.status === 429) { await sleep(1500 * (i + 1)); continue; }
+    if (r.status === 404) return null;
+    if (r.status === 401 || r.status === 403) throw new Error('FACEIT rejected the site\'s API key (' + r.status + ').');
+    if (!r.ok) throw new Error('FACEIT API error ' + r.status);
+    return r.json();
+  }
+  throw new Error('FACEIT rate limit reached — wait a minute and try again.');
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function parseInput(raw) {
+  const s = raw.trim(); if (!s) return null;
+  const m = s.match(/faceit\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?players(?:-modal)?\/([^\/?#\s]+)/i);
+  if (m) return { kind:'nickname', value: decodeURIComponent(m[1]), link:true };
+  if (UUID.test(s)) return { kind:'id', value:s };
+  return { kind:'text', value:s };
+}
+const resolvePlayer = p => p.kind === 'id' ? api('players/' + encodeURIComponent(p.value)) : api('players', { nickname: p.value });
+
+/* ---------- History ---------- */
+function compact(m) {
+  const team = f => { const t = m.teams?.[f] || {}; return { i: t.team_id || f, n: t.nickname || t.name || f, p: (t.players || []).map(x => [x.player_id, x.nickname]) }; };
+  return { id:m.match_id, t:m.started_at || m.finished_at || 0, c:m.competition_name || m.game_mode || '', u:(m.faceit_url || '').replace('{lang}', 'en'),
+           w:m.results?.winner || '', a:team('faction1'), b:team('faction2') };
+}
+async function fetchHistory(pid, game, from, onProg) {
+  const seen = new Set(), out = [];
+  let to = Math.floor(Date.now() / 1000) + 3600;
+  for (;;) {
+    const d = await api(`players/${pid}/history`, { game, from, to, offset:0, limit:100 });
+    const items = d?.items || []; let added = 0;
+    for (const m of items) if (!seen.has(m.match_id)) { seen.add(m.match_id); out.push(compact(m)); added++; }
+    onProg(out.length);
+    if (items.length < 100 || !added) break;
+    const min = Math.min(...items.map(m => m.started_at || m.finished_at || to));
+    if (!(min < to)) break;
+    to = min;
+  }
+  return out;
+}
+
+/* ---------- Fuzzy matching ---------- */
+const LEET = {'0':'o','1':'i','3':'e','4':'a','5':'s','7':'t','8':'b','9':'g','@':'a','$':'s','!':'i','|':'l','€':'e'};
+const CYR = {'а':'a','е':'e','о':'o','р':'p','с':'c','у':'y','х':'x','к':'k','м':'m','т':'t','в':'b','н':'h','і':'i','ј':'j','ѕ':'s'};
+const base = s => String(s).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[а-яіјѕ]/g, c => CYR[c] || c);
+const norm = s => base(s).replace(/[0-9@$!|€]/g, c => LEET[c] || c).replace(/[^a-z0-9]/g, '');
+const plain = s => base(s).replace(/[^a-z0-9]/g, '');
+function lev(a, b) {
+  if (a === b) return 0; const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length:n + 1 }, (_, i) => i), cur = new Array(n + 1);
+  for (let i = 1; i <= m; i++) { cur[0] = i;
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    [prev, cur] = [cur, prev]; }
+  return prev[n];
+}
+function sim(q, n) {
+  if (!q || !n) return 0;
+  if (n === q) return 1;
+  if (n.startsWith(q)) return .9 + .08 * q.length / n.length;
+  if (n.includes(q)) return .78 + .12 * q.length / n.length;
+  if (q.length < 3) return 0;
+  let best = 1 - lev(q, n) / Math.max(q.length, n.length);
+  if (n.length > q.length) for (let L = q.length - 1; L <= q.length + 1; L++)
+    for (let k = 0; k + L <= n.length; k++) { const s = .85 * (1 - lev(q, n.substr(k, L)) / Math.max(q.length, L)); if (s > best) best = s; }
+  let j = 0; for (const ch of n) if (ch === q[j]) j++;
+  if (j === q.length) best = Math.max(best, .55 + .25 * q.length / n.length);
+  return best;
+}
+function score(query, e) {
+  const qa = norm(query), qb = plain(query); let b = 0, name = e.nick;
+  for (const [n, nn, pn] of e.keys) { const s = Math.max(sim(qa, nn), sim(qb, pn)); if (s > b) { b = s; name = n; } }
+  return [b, name];
+}
+
+/* ---------- Index of everyone you played with ---------- */
+function buildIndex() {
+  const idx = new Map(), me = S.me.id;
+  for (const m of S.matches) {
+    const inA = m.a.p.some(x => x[0] === me), inB = m.b.p.some(x => x[0] === me);
+    if (!inA && !inB) continue;
+    m.mine = inA ? 'faction1' : 'faction2';
+    for (const [f, t] of [['faction1', m.a], ['faction2', m.b]]) for (const [id, nick] of t.p) {
+      if (id === me) continue;
+      let e = idx.get(id);
+      if (!e) { e = { id, names:new Map(), games:[], last:0, nick }; idx.set(id, e); }
+      e.names.set(nick, Math.max(e.names.get(nick) || 0, m.t));
+      e.games.push({ m, team: f === m.mine });
+      if (m.t >= e.last) { e.last = m.t; e.nick = nick; }
+    }
+  }
+  for (const e of idx.values()) {
+    e.keys = [...e.names.keys()].map(n => [n, norm(n), plain(n)]);
+    e.with = e.games.filter(g => g.team).length; e.vs = e.games.length - e.with;
+    e.games.sort((x, y) => y.m.t - x.m.t);
+  }
+  S.index = idx;
+}
+
+/* ---------- UI helpers ---------- */
+const fmtDate = t => t ? new Date(t * 1000).toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' }) : '—';
+const won = m => m.w ? m.w === m.mine : null;
+function status(msg, spinning) { $('#status').innerHTML = msg ? (spinning ? '<span class="spin"></span>' : '') + esc(msg) : ''; }
+function highlight(name, q) {
+  const ql = q.trim().toLowerCase(), i = ql ? name.toLowerCase().indexOf(ql) : -1;
+  return i < 0 ? esc(name) : esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + ql.length)) + '</mark>' + esc(name.slice(i + ql.length));
+}
+function playerBtn(e, q, shownName) {
+  const nm = shownName || e.nick;
+  const other = nm !== e.nick ? ` · now <b>${esc(e.nick)}</b>` : '';
+  return `<button type="button" class="pl${S.sel === e.id ? ' on' : ''}" data-id="${esc(e.id)}">
+    <div style="min-width:0"><div class="n">${highlight(nm, q)}</div>
+    <div class="s">${e.with} with · ${e.vs} against · last ${fmtDate(e.last)}${other}</div></div>
+    <div class="c" title="games together">${e.games.length}</div></button>`;
+}
+
+/* ---------- Search ---------- */
+let notice = '';
+function renderList() {
+  const q = $('#q').value, p = parseInput(q);
+  let rows;
+  if (!p || p.kind !== 'text') {
+    rows = [...S.index.values()].sort((a, b) => b.games.length - a.games.length).slice(0, 40).map(e => [e, 0, e.nick]);
+    $('#listHead').textContent = p ? 'Press Enter to look up this link' : `Most played with (${S.index.size} players total)`;
+  } else {
+    rows = [];
+    for (const e of S.index.values()) { const [s, name] = score(q, e); if (s >= .5) rows.push([e, s, name]); }
+    rows.sort((a, b) => b[1] - a[1] || b[0].games.length - a[0].games.length);
+    $('#listHead').textContent = rows.length ? `${rows.length} matching player${rows.length > 1 ? 's' : ''} you played with` : 'No similar nickname in your matches — press Enter to check FACEIT (they may have renamed)';
+    rows = rows.slice(0, 60);
+  }
+  $('#list').innerHTML = notice + (rows.map(([e, , n]) => playerBtn(e, p?.kind === 'text' ? q : '', n)).join('') || '');
+}
+let deb; $('#q').addEventListener('input', () => { notice = ''; clearTimeout(deb); deb = setTimeout(renderList, 120); });
+
+$('#search').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const p = parseInput($('#q').value); if (!p) return;
+  status('Checking FACEIT…', true);
+  try {
+    const pl = await resolvePlayer(p.kind === 'text' ? { kind:'nickname', value:p.value } : p);
+    if (!pl) {
+      notice = p.kind === 'text' ? '' : `<div class="notice">No FACEIT player found for that link.</div>`;
+      if (p.kind === 'text') notice = `<div class="notice">No FACEIT account named exactly “${esc(p.value)}” (exact lookup is case-sensitive). Fuzzy matches from your games are below.</div>`;
+    } else if (S.index.has(pl.player_id)) {
+      notice = ''; renderList(); select(pl.player_id, pl.avatar); status(''); return;
+    } else {
+      notice = `<div class="notice"><b>${esc(pl.nickname)}</b> exists on FACEIT, but you have <b>not</b> played a single ${S.game.toUpperCase()} match with them in your ${S.matches.length} loaded matches.</div>`;
+    }
+    renderList();
+  } catch (e) { notice = `<div class="notice">${esc(e.message)}</div>`; renderList(); }
+  status('');
+});
+$('#list').addEventListener('click', ev => { const b = ev.target.closest('.pl'); if (b) select(b.dataset.id); });
+
+/* ---------- Player detail ---------- */
+async function select(id, avatar) {
+  const e = S.index.get(id); if (!e) return;
+  S.sel = id; S.statLimit = 40; const token = ++S.token;
+  document.querySelectorAll('.pl').forEach(b => b.classList.toggle('on', b.dataset.id === id));
+  e.avatar = avatar || e.avatar;
+  renderDetail(e);
+  if (!e.avatar) api('players/' + id).then(d => { if (d?.avatar && token === S.token) { e.avatar = d.avatar; const img = $('#dAv'); if (img) img.src = d.avatar; } }).catch(() => {});
+  loadStats(e, token);
+  if (innerWidth < 860) $('#detail').scrollIntoView({ behavior:'smooth' });
+}
+function rec(games) { let w = 0, l = 0; for (const g of games) { const r = won(g.m); if (r === true) w++; else if (r === false) l++; } return [w, l]; }
+function kd(ps) { return ps ? `${ps.Kills ?? '–'}-${ps.Deaths ?? '–'}` : ''; }
+function renderDetail(e) {
+  const tm = e.games.filter(g => g.team), vs = e.games.filter(g => !g.team);
+  const [tw, tl] = rec(tm), [vw, vl] = rec(vs);
+  const aka = [...e.names.keys()].filter(n => n !== e.nick);
+  const rows = e.games.map((g, i) => {
+    const m = g.m, r = won(m), st = S.stats.get(m.id);
+    const theirTeamIsA = g.team ? m.mine === 'faction1' : m.mine !== 'faction1';
+    let map = i < S.statLimit ? '<span class="spin"></span>' : '', score = '', you = '', them = '';
+    if (st === null) map = '—';
+    else if (st) {
+      map = esc(st.map.join(', '));
+      const myTeam = m.mine === 'faction1' ? m.a.i : m.b.i, oppTeam = m.mine === 'faction1' ? m.b.i : m.a.i;
+      score = st.rounds.length === 1 && st.score[myTeam] != null ? `${esc(st.score[myTeam])}–${esc(st.score[oppTeam])}` : esc(st.raw);
+      you = esc(st.kd(S.me.id)); them = esc(st.kd(e.id));
+    }
+    return `<tr><td>${fmtDate(m.t)}</td><td>${esc(m.c)}</td><td>${map}</td><td class="num">${score}</td>
+      <td>${g.team ? '<span class="tag">Teammate</span>' : '<span class="tag vs">Opponent</span>'}</td>
+      <td class="${r === true ? 'W' : r === false ? 'L' : ''}">${r === true ? 'Win' : r === false ? 'Loss' : '—'}</td>
+      <td class="num">${you}</td><td class="num">${them}</td>
+      <td>${m.u ? `<a href="${esc(m.u)}" target="_blank" rel="noopener">Room ↗</a>` : ''}</td></tr>`;
+  }).join('');
+  $('#detail').innerHTML = `
+    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      <img class="av big" id="dAv" alt="" ${e.avatar ? `src="${esc(e.avatar)}"` : ''}>
+      <div style="flex:1 1 200px"><h2>${esc(e.nick)}</h2>
+        ${aka.length ? `<div class="aka">Also played as: ${aka.map(esc).join(', ')}</div>` : ''}
+        <a href="https://www.faceit.com/en/players/${encodeURIComponent(e.nick)}" target="_blank" rel="noopener">FACEIT profile ↗</a></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="v">${e.games.length}</div><div class="k">games together</div></div>
+      <div class="tile"><div class="v"><span class="W">${tw}</span>–<span class="L">${tl}</span></div><div class="k">as teammates (${tm.length})</div></div>
+      <div class="tile"><div class="v"><span class="W">${vw}</span>–<span class="L">${vl}</span></div><div class="k">your record against them (${vs.length})</div></div>
+      <div class="tile"><div class="v" style="font-size:20px">${fmtDate(e.games.at(-1).m.t)}</div><div class="k">first game · last ${fmtDate(e.last)}</div></div>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Date</th><th>Competition</th><th>Map</th><th class="num">Score</th><th>Side</th><th>Result</th><th class="num">You K-D</th><th class="num">${esc(e.nick)} K-D</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    ${e.games.length > S.statLimit ? `<p><button class="ghost" id="more" type="button">Load map &amp; stats for ${Math.min(40, e.games.length - S.statLimit)} more games</button></p>` : ''}`;
+  const more = $('#more');
+  if (more) more.onclick = () => { S.statLimit += 40; renderDetail(e); loadStats(e, S.token); };
+}
+function parseStats(d) {
+  if (!d?.rounds?.length) return null;
+  const pl = {}, score = {}, map = [], parts = [];
+  for (const r of d.rounds) {
+    map.push((r.round_stats?.Map || '?').replace(/^de_/, ''));
+    parts.push(r.round_stats?.Score || '');
+    for (const t of r.teams || []) {
+      score[t.team_id] = t.team_stats?.['Final Score'];
+      for (const p of t.players || []) {
+        const s = p.player_stats || {}, o = pl[p.player_id] || { Kills:0, Deaths:0 };
+        o.Kills += +s.Kills || 0; o.Deaths += +s.Deaths || 0; pl[p.player_id] = o;
+      }
+    }
+  }
+  return { map, score, raw: parts.join(' | '), rounds: d.rounds, kd: id => kd(pl[id]) };
+}
+let raf = 0;
+async function loadStats(e, token) {
+  const queue = e.games.slice(0, S.statLimit).filter(g => !S.stats.has(g.m.id));
+  let i = 0;
+  const worker = async () => {
+    while (i < queue.length && token === S.token) {
+      const g = queue[i++];
+      try { S.stats.set(g.m.id, parseStats(await api(`matches/${g.m.id}/stats`))); } catch { S.stats.set(g.m.id, null); }
+      if (token === S.token && !raf) raf = requestAnimationFrame(() => { raf = 0; if (S.sel === e.id) renderDetail(e); });
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+}
+
+/* ---------- Load "me" ---------- */
+async function loadMe(meP, game) {
+  $('#meErr').classList.add('hidden'); $('#meSug').innerHTML = '';
+  $('#meBtn').disabled = true; status('Looking up player…', true);
+  try {
+    let me = await resolvePlayer(meP.kind === 'text' ? { kind:'nickname', value:meP.value } : meP);
+    if (!me) {
+      const sr = meP.kind === 'text' ? await api('search/players', { nickname: meP.value, game, limit: 8 }) : null;
+      const items = sr?.items || [];
+      $('#meSug').innerHTML = items.length ? `<p class="hint">No exact match (nicknames are case-sensitive). Did you mean:</p><div class="row">${items.map(x => `<button type="button" class="ghost" data-id="${esc(x.player_id)}">${esc(x.nickname)}</button>`).join('')}</div>` : '';
+      throw new Error('No FACEIT player with that exact nickname.' + (items.length ? '' : ' Try pasting your profile link.'));
+    }
+    S.me = { id: me.player_id, nick: me.nickname, av: me.avatar || '' }; S.game = game;
+    store.set('ftf:me', { id: me.player_id, game });
+    await syncHistory(false);
+    $('#setup').classList.add('hidden'); $('#app').classList.remove('hidden');
+    $('#meNick').textContent = S.me.nick; if (S.me.av) $('#meAv').src = S.me.av;
+    $('#q').focus();
+  } catch (e) {
+    $('#meErr').textContent = e.message; $('#meErr').classList.remove('hidden'); status('');
+  }
+  $('#meBtn').disabled = false;
+}
+async function syncHistory() {
+  const ck = `ftf:h:${S.me.id}:${S.game}`, cached = store.get(ck) || [];
+  const from = cached.length ? Math.max(START, cached.reduce((a, m) => Math.max(a, m.t), 0) - 86400) : START;
+  const fresh = await fetchHistory(S.me.id, S.game, from, n => status(`${cached.length ? 'Checking new' : 'Loading'} matches… ${n}`, true));
+  const byId = new Map(cached.map(m => [m.id, m])); for (const m of fresh) byId.set(m.id, m);
+  S.matches = [...byId.values()].sort((a, b) => b.t - a.t);
+  for (const m of S.matches) delete m.mine;
+  const saved = store.set(ck, S.matches);
+  buildIndex(); S.stats.clear();
+  $('#meInfo').textContent = `${S.matches.length} ${S.game.toUpperCase()} matches · ${S.index.size} different players · since ${fmtDate(S.matches.at(-1)?.t)}${saved ? '' : ' · (too many to cache, reloads each visit)'}`;
+  status(''); renderList();
+}
+
+$('#meForm').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const p = parseInput($('#meIn').value); if (p) loadMe(p, $('#game').value);
+});
+$('#meSug').addEventListener('click', ev => { const b = ev.target.closest('button[data-id]'); if (b) { $('#meIn').value = b.textContent; loadMe({ kind:'id', value:b.dataset.id }, $('#game').value); } });
+$('#refresh').addEventListener('click', async ev => { ev.target.disabled = true; try { await syncHistory(); } catch (e) { status(e.message); } ev.target.disabled = false; });
+$('#change').addEventListener('click', () => { $('#app').classList.add('hidden'); $('#setup').classList.remove('hidden'); S.sel = null; $('#detail').innerHTML = '<div class="empty">Pick a player on the left to see every match you played together.</div>'; });
+
+/* ---------- Start ---------- */
+const saved = store.get('ftf:me');
+if (saved?.id) { $('#game').value = saved.game || 'cs2'; loadMe({ kind:'id', value:saved.id }, saved.game || 'cs2'); }
+}
+</script>
+</body>
+</html>
