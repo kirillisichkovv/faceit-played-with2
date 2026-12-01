@@ -439,3 +439,4 @@ tr.exp td{background:var(--bg2);white-space:normal;padding:14px}
 .listhead{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
 .listhead .cols{display:grid;grid-template-columns:auto 48px;gap:10px;padding-right:10px;font-size:12px;color:var(--faint)}
 .listhead .cols span{text-align:right}
+.tag.tour{background:#3a2f12;color:#ffd98a}

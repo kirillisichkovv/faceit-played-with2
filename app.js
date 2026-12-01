@@ -120,9 +120,12 @@ function matchCount() {
   return { queue, hub, champ, other, main: queue + hub, all: (S.matchesAll || S.matches).length };
 }
 const isMain = m => (!m.gm || m.gm === '5v5') && (!m.ct || m.ct === 'matchmaking' || m.ct === 'hub');
+const typeTag = m => isMain(m) ? '' : ` <span class="tag tour">${m.gm && m.gm !== '5v5' && m.gm !== '5v5 League' ? esc(m.gm) : 'Tournament'}</span>`;
 function countLine() {
-  const c = matchCount();
-  return `${c.main.toLocaleString()} matchmaking and club matches`;
+  const c = matchCount(), extra = [];
+  if (c.champ) extra.push(`${c.champ.toLocaleString()} tournament`);
+  if (c.other) extra.push(`${c.other.toLocaleString()} other`);
+  return `${c.main.toLocaleString()} matchmaking and club matches${extra.length ? ' · ' + extra.join(' · ') : ''}`;
 }
 
 /* ---------- Elo history (faceit.com stats endpoint) ---------- */
@@ -211,8 +214,8 @@ function buildIndex() {
   S.matchesAll = S.matchesAll || S.matches;
   S.matches = S.matchesAll.filter(isMain);
   S.byIdAll = new Map(S.matchesAll.map(m => [m.id, m]));
-  S.byId = new Map(S.matches.map(m => [m.id, m]));
-  for (const m of S.matches) {
+  S.byId = S.byIdAll;                         // room links etc. for every match
+  for (const m of S.matchesAll) {              // played-with: every match type, tournaments included
     const inA = m.a.p.some(x => x[0] === me), inB = m.b.p.some(x => x[0] === me);
     if (!inA && !inB) continue;
     m.mine = inA ? 'faction1' : 'faction2';
@@ -436,7 +439,7 @@ async function exactLookup() {
       $('#notice').innerHTML = `<div class="notice ok">Found <b>${esc(pl.nickname)}</b>: you played ${e.games.length} game${e.games.length > 1 ? 's' : ''} together.</div>`;
       select(pl.player_id);
     } else {
-      $('#notice').innerHTML = `<div class="notice"><b>${esc(pl.nickname)}</b> exists on FACEIT, but you have <b>never</b> played a ${S.game.toUpperCase()} match with them (${S.matches.length.toLocaleString()} matchmaking and club matches checked).</div>`;
+      $('#notice').innerHTML = `<div class="notice"><b>${esc(pl.nickname)}</b> exists on FACEIT, but you have <b>never</b> played a ${S.game.toUpperCase()} match with them (${S.matchesAll.length.toLocaleString()} matches checked, tournaments included).</div>`;
     }
   } catch (e) { $('#notice').innerHTML = `<div class="notice">${esc(e.message)}</div>`; }
 }
@@ -923,7 +926,7 @@ function renderDetail(e, partial) {
     const main = `<tr class="m${open ? ' open' : ''}" data-mid="${esc(m.id)}">
       <td class="c-x"><button class="xb" type="button" aria-expanded="${open}" aria-controls="x-${esc(m.id)}" aria-label="Show both teams, ${fmtDate(m.t)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></td>
       <td class="c-date">${fmtDate(m.t)}<small class="comp">${esc(m.c)}</small></td><td class="c-map">${map}</td><td class="c-score num">${sc}</td>
-      <td class="c-side">${g.team ? '<span class="tag">Teammate</span>' : '<span class="tag vs">Opponent</span>'}${g.team && er?.pre ? ' <span class="tag pre">Party</span>' : ''}</td>
+      <td class="c-side">${g.team ? '<span class="tag">Teammate</span>' : '<span class="tag vs">Opponent</span>'}${typeTag(m)}${g.team && er?.pre ? ' <span class="tag pre">Party</span>' : ''}</td>
       <td class="c-res"><span class="res ${r === true ? 'W' : r === false ? 'L' : ''}">${r === true ? 'Win' : r === false ? 'Loss' : '—'}</span></td>
       ${hasElo ? `<td class="c-elo num ${cls(er?.d)}">${er?.d != null ? sgn(er.d) : ''}</td>` : ''}
       <td class="c-you num">${esc(kdOf(st, S.me.id, true, m.id))}</td><td class="c-them num">${esc(kdOf(st, e.id))}</td>
@@ -1094,7 +1097,7 @@ async function syncAll(initial, silent) {
 function updateChip() {
   const pk = S.elo.reduce((m, x) => x.e != null && x.e > m ? x.e : m, -Infinity), cur = S.me.prof?.games?.[S.game]?.faceit_elo ?? S.elo.at(-1)?.e;
   const gapTxt = isFinite(pk) && cur != null ? (cur >= pk ? ' · at peak' : ` · ${sgn(cur - pk)} from peak`) : '';
-  $('#meChip').title = 'Matchmaking and club matches only. Tournaments and other modes are not counted.';
+  $('#meChip').title = 'Stats count matchmaking and club matches only. Tournaments still count for who you played with.';
   $('#meInfo').textContent = `${matchCount().main.toLocaleString()} matches${cur != null ? ` · ${cur} elo` : ''}${gapTxt}`;
 }
 async function syncHistory(onProg) {
