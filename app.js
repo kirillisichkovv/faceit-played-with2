@@ -230,7 +230,8 @@ function buildIndex() {
 }
 function joinElo() {
   S.eloAll = S.eloAll || S.elo;
-  S.elo = S.eloAll.filter(r => { const m = S.byIdAll?.get(r.m); return !m || isMain(m); });
+  // Excluded match types never carry elo, but never drop a row that changed elo, just in case.
+  S.elo = S.eloAll.filter(r => { const m = S.byIdAll?.get(r.m); return !m || isMain(m) || (r.d != null && r.d !== 0); });
   S.eloBy = new Map(); for (const r of S.elo) S.eloBy.set(r.m, r);
   for (const e of S.index.values()) {
     e.eloT = eloSum(e.games.filter(g => g.team));
