@@ -891,7 +891,15 @@ async function loadMe(meP, game, withNick) {
     S.me = { id: me.player_id, nick: me.nickname, av: me.avatar || '', prof: me }; S.game = game;
     S.index = new Map(); S.elo = []; S.life = null;
     store.set('ftf:me', { id: me.player_id, game });
-    await syncAll(true);
+    // Show cached data instantly if we have it; fetch updates in the background.
+    const cachedH = store.get(`ftf:h:${me.player_id}:${game}`), cachedE = store.get(`ftf:e:${me.player_id}:${game}`);
+    const fromCache = Array.isArray(cachedH) && cachedH.length > 0;
+    if (fromCache) {
+      S.matches = cachedH.sort((x, y) => y.t - x.t); S.elo = (cachedE || []).sort((x, y) => x.t - y.t);
+      buildIndex(); updateChip();
+      api(`players/${S.me.id}/stats/${game}`).then(d => { S.life = d; if (!S.sel) rerenderCurrent(); }).catch(() => {});
+      setTimeout(async () => { try { const n = await syncAll(false, true); if (n) rerenderCurrent(); } catch {} setProg(''); }, 0);
+    } else await syncAll(true);
     $('#setup').classList.add('hidden'); $('#app').classList.remove('hidden');
     ['#meChip', '#refresh', '#change'].forEach(s => $(s).classList.remove('hidden'));
     $('#meNick').textContent = S.me.nick; $('#meAv').outerHTML = avatar(S.me.nick, S.me.av, 'sm', 'meAv');
@@ -918,12 +926,15 @@ async function syncAll(initial, silent) {
     initial ? null : api('players/' + S.me.id).then(d => { if (d) { S.me.prof = d; S.me.av = d.avatar || S.me.av; } }).catch(() => {}),
   ]);
   buildIndex();
-  const pk = S.elo.reduce((m, x) => x.e != null && x.e > m ? x.e : m, -Infinity), cur = S.me.prof?.games?.[S.game]?.faceit_elo ?? S.elo.at(-1)?.e;
-  const gapTxt = isFinite(pk) && cur != null ? (cur >= pk ? ' · at peak' : ` · ${sgn(cur - pk)} from peak`) : '';
-  $('#meInfo').textContent = `${S.matches.length.toLocaleString()} matches${cur != null ? ` · ${cur} elo` : ''}${gapTxt}`;
+  updateChip();
   const added = S.matches.length - before;
   if (!initial && (added || !silent)) toast(added ? `${added} new match${added > 1 ? 'es' : ''} added` : 'You\'re up to date');
   return added;
+}
+function updateChip() {
+  const pk = S.elo.reduce((m, x) => x.e != null && x.e > m ? x.e : m, -Infinity), cur = S.me.prof?.games?.[S.game]?.faceit_elo ?? S.elo.at(-1)?.e;
+  const gapTxt = isFinite(pk) && cur != null ? (cur >= pk ? ' · at peak' : ` · ${sgn(cur - pk)} from peak`) : '';
+  $('#meInfo').textContent = `${S.matches.length.toLocaleString()} matches${cur != null ? ` · ${cur} elo` : ''}${gapTxt}`;
 }
 async function syncHistory(onProg) {
   const ck = `ftf:h:${S.me.id}:${S.game}`, cached = store.get(ck) || [];
@@ -963,6 +974,18 @@ $('#change').addEventListener('click', () => {
   $('#detail').innerHTML = '';
   try { history.replaceState(null, '', location.pathname); } catch {}
   $('#meIn').value = ''; $('#meIn').focus();
+});
+
+/* ---------- logo = home (dashboard), no reload ---------- */
+$('.logo').addEventListener('click', ev => {
+  if (!S.me || $('#app').classList.contains('hidden')) return;   // not loaded yet: normal link to the start page
+  if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return; // let "open in new tab" work
+  ev.preventDefault();
+  $('#q').value = ''; $('#notice').innerHTML = ''; S.active = -1; renderList();
+  renderDash();
+  if (matchMedia('(max-width:900px)').matches) $('#app').classList.remove('detail-open');
+  scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  $('#main').focus({ preventScroll: true });
 });
 
 /* ---------- automatic updates ---------- */
