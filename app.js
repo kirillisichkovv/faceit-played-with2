@@ -113,7 +113,7 @@ function matchCount() {
     const five = !m.gm || m.gm === '5v5';
     if (five && m.ct === 'matchmaking') queue++;
     else if (five && m.ct === 'hub') hub++;
-    else if (five && m.ct === 'championship') champ++;
+    else if ((five || m.gm === '5v5 League') && m.ct === 'championship') champ++;
     else if (five && !m.ct) queue++;          // unknown type: treat as queue
     else other++;
   }
