@@ -50,6 +50,7 @@ const ICON = {
   swords:'<path d="M4 4l9 9M4 4h4M4 4v4M20 4l-9 9M20 4h-4M20 4v4M7 17l-3 3M17 17l3 3M9 15l-2 2M15 15l2 2"/>',
   people:'<circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c2.8 0 5 2 5 5"/>',
   clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
+  ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 const icon = (n, c = '') => `<svg class="${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 
@@ -327,6 +328,36 @@ async function exactLookup() {
 }
 $('#search').addEventListener('submit', ev => { ev.preventDefault(); exactLookup(); });
 
+/* ---------- shared UI pieces ---------- */
+function ladder(elo, peakE) {
+  // FACEIT level ladder: 10 segments, filled to the current elo, gold tick at the peak.
+  const pos = e => { const L = levelOf(e), lo = L === 1 ? 100 : LV[L - 1] + 1, hi = L < 10 ? LV[L] + 1 : 2501;
+    return ((L - 1) + Math.max(0, Math.min(1, (e - lo) / (hi - lo)))) * 10; };
+  const L = levelOf(elo), p = pos(elo), pk = peakE != null && peakE > elo ? pos(peakE) : null;
+  const segs = Array.from({ length: 10 }, (_, i) => { const lv = i + 1, fill = lv < L ? 100 : lv === L ? (p - i * 10) * 10 : 0;
+    return `<span class="lseg"><i style="width:${Math.max(0, Math.min(100, fill))}%;background:${lvColor(lv)}"></i></span>`; }).join('');
+  return `<div class="ladder" role="img" aria-label="Level ${L} of 10 at ${elo} elo${pk != null ? `, peak ${peakE}` : ''}">
+    <div class="lsegs">${segs}</div>
+    <span class="mk cur" style="left:${p}%"></span>${pk != null ? `<span class="mk peak" style="left:${pk}%" title="Peak ${peakE}"></span>` : ''}
+    <div class="lnums" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<span style="color:${i + 1 === L ? lvColor(L) : ''}">${i + 1}</span>`).join('')}</div></div>`;
+}
+const secnav = items => `<nav class="secnav" aria-label="Jump to section">${items.map(([id, l]) => `<a href="#${id}" data-jump="${id}">${l}</a>`).join('')}</nav>`;
+let spyObs;
+function spy() {
+  spyObs?.disconnect();
+  const links = $$('.secnav [data-jump]'); if (!links.length) return;
+  const mark = id => links.forEach(a => { const on = a.dataset.jump === id; a.toggleAttribute('aria-current', on);
+    if (on) { const nav = a.parentElement; nav.scrollTo({ left: a.offsetLeft - nav.clientWidth / 2 + a.clientWidth / 2, behavior: 'smooth' }); } });
+  spyObs = new IntersectionObserver(es => { const vis = es.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]; if (vis) mark(vis.target.id); },
+    { rootMargin: '-130px 0px -60% 0px' });
+  $$('#detail [data-secid]').forEach(el => spyObs.observe(el));
+  if (scrollY < 200) mark(links[0].dataset.jump);
+}
+function setNav(which) {
+  $$('.bnav [data-nav]').forEach(b => b.toggleAttribute('aria-current', b.dataset.nav === which));
+  $('#dashBtn').setAttribute('aria-current', String(which === 'dash'));
+}
+
 /* =========================================================
    DASHBOARD
    ========================================================= */
@@ -406,31 +437,43 @@ function renderDash() {
   const st = streaks(asc), all = agg(asc), last20 = agg(asc.slice(-20));
   const life = S.life?.lifetime || {};
   const hasElo = asc.length > 0;
-  // level progress
-  let lvlHtml = '';
+  // ---- hero: elo, level ladder, key numbers ----
+  let hero = '';
   if (elo != null) {
-    const L = levelOf(elo), lo = LV[L - 1] + (L > 1 ? 1 : 0), hi = L < 10 ? LV[L] + 1 : null;
-    const p = hi ? Math.max(0, Math.min(100, 100 * (elo - lo) / (hi - lo))) : 100;
-    lvlHtml = `<div class="lvlcard">${lvBadge(lvl || L)}<div><div class="big">${elo}</div><div class="hint">current elo</div>${gap == null ? '' : `<div style="margin-top:4px">${gapHtml}</div>`}</div>
-      <div class="grow"><div class="bar" role="meter" aria-valuenow="${Math.round(p)}" aria-valuemin="0" aria-valuemax="100" aria-label="Progress to next level"><span style="width:${p}%"></span></div>
-      <div class="hint">${hi ? `<b class="G">${hi - elo}</b> elo to level ${L + 1} · ${L > 1 ? `${elo - lo + 1} above level ${L - 1}` : ''}` : 'Max level reached'}</div></div></div>`;
+    const L = levelOf(elo), lo = L === 1 ? 100 : LV[L - 1] + 1, hi = L < 10 ? LV[L] + 1 : null;
+    const strip = (items, c = '') => `<dl class="strip ${c}">${items.filter(Boolean).map(([t, v, n]) => `<div><dt>${t}</dt><dd>${v}</dd>${n ? `<span>${n}</span>` : ''}</div>`).join('')}</dl>`;
+    const curStr = st.curW == null ? '—' : `<span class="${st.curW ? 'W' : 'L'}">${st.cur}${st.curW ? 'W' : 'L'}</span>`;
+    hero = `<section class="hero2" id="d-overview" data-secid>
+      <div class="eloblock">
+        ${lvBadge(lvl || L, 'lg')}
+        <div class="elo-main"><div class="elo-n">${elo}</div><div class="elo-l">elo, level ${lvl || L}</div></div>
+        ${gap == null ? '' : atPeak
+          ? `<div class="gapbox at"><b>At peak elo</b><span>your highest ever</span></div>`
+          : `<div class="gapbox"><b>${sgn(gap)}</b><span>from your peak of ${peakE}</span></div>`}
+      </div>
+      ${ladder(elo, peakE)}
+      <div class="ladder-foot"><span>${hi ? `<b>${hi - elo}</b> to level ${L + 1}` : 'Top level'}</span><span>${L > 1 ? `${elo - lo + 1} above level ${L - 1}` : ''}</span></div>
+      ${strip([
+        ['Peak', peakE != null ? `<span class="G">${peakE}</span>` : '—', peak ? (atPeak && elo > peak.e ? 'today' : fmtDate(peak.t)) : ''],
+        ['Lowest', low ? low.e : '—', low ? fmtDate(low.t) : ''],
+        ['Last 30 days', monthElo != null ? `<span class="${cls(monthElo)}">${sgn(monthElo)}</span>` : '—', `${month.length} games`],
+        ['Streak', curStr, `best ${st.bestW}W, worst ${st.bestL}L`],
+      ])}
+      ${strip([
+        ['Matches', (all?.n ?? S.matches.length).toLocaleString(), all ? `${all.w}W ${all.l}L` : ''],
+        ['Win rate', pct(all?.wr), ''],
+        ['K/D', f2(all?.kd), ''],
+        ['ADR', f1(all?.adr), ''],
+        ['Headshots', pct(all?.hsp), ''],
+        ['K/R', f2(all?.kr), ''],
+      ], 'perf')}
+    </section>`;
   }
-  const kpi = (v, k, extra = '') => `<div class="kpi"><div class="v">${v}</div><div class="k">${k}</div>${extra}</div>`;
-  const curStr = st.curW == null ? '—' : `<span class="${st.curW ? 'W' : 'L'}">${st.cur}${st.curW ? 'W' : 'L'}</span>`;
-  const kpis = `<div class="kpis">
-    ${kpi(peakE != null ? `<span class="G">${peakE}</span>` : '—', `peak elo${peak ? ' · ' + (atPeak && elo > peak.e ? 'now' : fmtDate(peak.t)) : ''}`, gap == null ? '' : `<div class="k" style="margin-top:2px">${atPeak ? '<b class="G">You are at your peak</b>' : `you are <b class="down">${Math.abs(gap)}</b> below it`}</div>`)}
-    ${kpi(low ? low.e : '—', `lowest elo${low ? ' · ' + fmtDate(low.t) : ''}`)}
-    ${kpi(monthElo != null ? `<span class="${cls(monthElo)}">${sgn(monthElo)}</span>` : '—', `elo last 30 days · ${month.length} games`)}
-    ${kpi(curStr, `current streak · best ${st.bestW}W, worst ${st.bestL}L`)}
-    ${kpi((all?.n ?? S.matches.length).toLocaleString(), 'matches tracked')}
-    ${kpi(pct(all?.wr), `win rate · ${all ? `${all.w}–${all.l}` : ''}`)}
-    ${kpi(f2(all?.kd), `K/D · ADR ${f1(all?.adr)}`)}
-    ${kpi(pct(all?.hsp), `headshots · K/R ${f2(all?.kr)}`)}
-  </div>`;
+  const kpis = '';
   // elo chart
-  const eloBox = `<div class="sec box"><div class="seg rangeseg" role="group" aria-label="Elo chart range">${[['1m', '1M'], ['3m', '3M'], ['1y', '1Y'], ['all', 'All']].map(([v, l]) => `<button type="button" data-range="${v}" aria-pressed="${S.eloRange === v}">${l}</button>`).join('')}</div>
-    <h3>Elo history</h3><p class="sub" id="eloSub" aria-live="polite"></p><div class="fig tall" id="eloChart" role="img"></div>
-    <div class="legend" aria-hidden="true"><span><i style="background:#ff5500"></i>Elo after each match</span><span><i style="background:#ffc83d"></i>Peak</span><span><i style="background:#3a3a44"></i>Level borders</span></div></div>`;
+  const eloBox = `<section class="sec box" id="d-elo" data-secid><div class="boxhead"><h3>Elo history</h3><div class="seg rangeseg" role="group" aria-label="Elo chart range">${[['1m', '1M'], ['3m', '3M'], ['1y', '1Y'], ['all', 'All']].map(([v, l]) => `<button type="button" data-range="${v}" aria-pressed="${S.eloRange === v}">${l}</button>`).join('')}</div></div>
+    <p class="sub" id="eloSub" aria-live="polite"></p><div class="fig tall" id="eloChart" role="img"></div>
+    <div class="legend" aria-hidden="true"><span><i style="background:#ff5500"></i>Elo after each match</span><span><i style="background:#ffc83d"></i>Peak</span><span><i style="background:#3a3a44"></i>Level borders</span></div></section>`;
   // form
   const last = asc.slice(-20);
   const formStrip = `<div class="form20" aria-label="Last ${last.length} results, oldest first">${last.map(x => `<a class="${x.w ? 'w' : 'l'}" href="${esc(roomUrl(x.m))}" target="_blank" rel="noopener" title="${esc(`${fmtDate(x.t)} · ${x.map} · ${x.k}-${x.dd} · ${sgn(x.d)} elo`)}" aria-label="${x.w ? 'Win' : 'Loss'} on ${esc(x.map)}, ${fmtDate(x.t)}">${x.w ? 'W' : 'L'}</a>`).join('')}</div>`;
@@ -468,11 +511,11 @@ function renderDash() {
   const k = S.mapSort.key, dir = S.mapSort.dir;
   ms.sort((a, b) => ((a[k] ?? -1e9) > (b[k] ?? -1e9) ? 1 : (a[k] ?? -1e9) < (b[k] ?? -1e9) ? -1 : 0) * dir || b.n - a.n);
   const mth = (key, label, c = 'num') => { const on = k === key; return `<th class="${c}" ${on ? `aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" data-msort="${key}">${label}<span aria-hidden="true">${on ? (dir > 0 ? ' ▲' : ' ▼') : ''}</span></button></th>`; };
-  const mapsBox = `<div class="sec"><h3>Map pool</h3><p class="lead">${bestMap && worstMap && bestMap !== worstMap ? `Pick <b class="W">${esc(bestMap.map)}</b> (${pct(bestMap.wr)}, ${sgn(bestMap.elo)} elo). Ban <b class="L">${esc(worstMap.map)}</b> (${pct(worstMap.wr)}, ${sgn(worstMap.elo)} elo).` : 'Your results on every map.'}</p>
-    <div class="scroll"><table class="tbl"><thead><tr>${mth('map', 'Map', '')}${mth('n', 'Games')}${mth('wr', 'Win rate')}${mth('kd', 'K/D')}${mth('adr', 'ADR')}${mth('elo', 'Elo ±')}</tr></thead><tbody>
+  const mapsBox = `<section class="sec" id="d-maps" data-secid><h3>Map pool</h3><p class="lead">${bestMap && worstMap && bestMap !== worstMap ? `Pick <b class="W">${esc(bestMap.map)}</b> (${pct(bestMap.wr)}, ${sgn(bestMap.elo)} elo). Ban <b class="L">${esc(worstMap.map)}</b> (${pct(worstMap.wr)}, ${sgn(worstMap.elo)} elo).` : 'Your results on every map.'}</p>
+    <div class="scroll"><table class="tbl"><thead><tr>${mth('map', 'Map', '')}${mth('n', 'Games')}${mth('wr', 'Win rate')}${mth('kd', 'K/D')}${mth('adr', 'ADR', 'num c-adr')}${mth('elo', 'Elo ±')}</tr></thead><tbody>
     ${ms.map(x => `<tr><td>${esc(x.map)}${x === bestMap ? '<span class="pill best">best</span>' : ''}${x === worstMap && x !== bestMap ? '<span class="pill worst">worst</span>' : ''}</td><td class="num">${x.n}</td>
-      <td class="num"><span class="wrbar" aria-hidden="true"><i style="width:${x.wr}%"></i></span>${pct(x.wr)}</td><td class="num">${f2(x.kd)}</td><td class="num">${f1(x.adr)}</td><td class="num ${cls(x.elo)}">${sgn(x.elo)}</td></tr>`).join('')}
-    </tbody></table></div></div>`;
+      <td class="num"><span class="wrbar" aria-hidden="true"><i style="width:${x.wr}%"></i></span>${pct(x.wr)}</td><td class="num">${f2(x.kd)}</td><td class="num c-adr">${f1(x.adr)}</td><td class="num ${cls(x.elo)}">${sgn(x.elo)}</td></tr>`).join('')}
+    </tbody></table></div></section>`;
   // habits
   const H = heat(asc), days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], blocks = ['0–4', '4–8', '8–12', '12–16', '16–20', '20–24'];
   let bestSlot = null;
@@ -494,7 +537,7 @@ function renderDash() {
   else if (s1.n >= 5) fatigue = drop >= 0 ? `Your win rate drops in game ${drop + 2} of a session (${pct(ss.idx[drop + 1].wr)} vs ${pct(s1.wr)} in game 1). Consider stopping after ${drop + 1}.` : 'No real fatigue: you play as well late in a session as early.';
   const tilt = ss.afterW.n >= 5 && ss.afterL.n >= 5 ? ss.afterL.wr - ss.afterW.wr : null;
   const pre = asc.filter(x => x.pre), solo = asc.filter(x => !x.pre), ap = agg(pre), as = agg(solo);
-  const habits = `<div class="sec"><h3>Habits</h3><p class="lead">When and how you win. Based on ${asc.length} matches.</p><div class="grid2 even">
+  const habits = `<section class="sec" id="d-habits" data-secid><h3>Habits</h3><p class="lead">When and how you win. Based on ${asc.length} matches.</p><div class="grid2 even">
     <div class="box"><h3>Prime time</h3><p class="sub" id="heatSub">${bestSlot ? `Best: ${days[bestSlot.d]} ${blocks[bestSlot.b]}h · ${Math.round(100 * bestSlot.wr)}% over ${bestSlot.n} games` : 'Green is a higher win rate; stronger colour means more games'}</p>${heatHtml}</div>
     <div class="box"><h3>Session fatigue</h3><p class="sub">Win rate by game number in a session (gap under 2h)</p>${sessHtml}
       ${fatigue ? `<p class="tip">${fatigue}</p>` : ''}</div>
@@ -508,32 +551,34 @@ function renderDash() {
       ${row('Win rate', as?.wr, ap?.wr, pct)}${row('K/D', as?.kd, ap?.kd, f2)}
       <tr><td>Elo ±</td><td class="${cls(as?.elo)}">${sgn(as?.elo)}</td><td class="${cls(ap?.elo)}">${sgn(ap?.elo)}</td></tr></tbody></table>
       ${as && ap && as.n >= 10 && ap.n >= 10 ? `<p class="tip">${ap.wr > as.wr + 5 ? `Queue with friends: party win rate is ${Math.round(ap.wr - as.wr)} points higher.` : as.wr > ap.wr + 5 ? `You do better solo (${Math.round(as.wr - ap.wr)} points higher win rate).` : 'Solo or party, it makes little difference for you.'}</p>` : ''}</div>
-  </div></div>`;
+  </div></section>`;
   // awards
   const aw = awards();
-  const awardsHtml = `<div class="sec"><h3>Hall of fame</h3><p class="lead">Your people, ranked. Click a card to open the player.</p><div class="awards">
+  const awardsHtml = `<section class="sec" id="d-people" data-secid><h3>Hall of fame</h3><p class="lead">Your people, ranked. Click a card to open the player.</p><div class="awards">
     ${aw.map(a => `<button type="button" class="award" style="--hue:${a.hue}" ${a.e ? `data-goto="${esc(a.e.id)}"` : 'disabled'}>${icon(a.ic, 'ic')}<span class="t">${a.t}</span><span class="n">${a.e ? esc(a.e.nick) : '—'}</span><span class="d">${a.e ? a.d : a.none}</span></button>`).join('')}
-  </div></div>`;
+  </div></section>`;
   // records
   const maxBy = (fn, filt = () => true) => asc.filter(filt).reduce((b, x) => (fn(x) != null && (!b || fn(x) > fn(b)) ? x : b), null);
   const recK = maxBy(x => x.k), recA = maxBy(x => x.adr), recKd = maxBy(x => x.kd, x => x.r >= 13), recUp = maxBy(x => x.d), recDn = maxBy(x => x.d == null ? null : -x.d);
   const sum = f => asc.reduce((s, x) => s + (f(x) || 0), 0);
   const rc = (x, v, k) => x ? `<a class="rec" href="${esc(roomUrl(x.m))}" target="_blank" rel="noopener"><div class="v">${v}</div><div class="k">${k}</div><div class="d">${esc(x.map)} · ${fmtDate(x.t)}</div></a>` : '';
   const rs = (v, k, d) => `<div class="rec"><div class="v">${v}</div><div class="k">${k}</div><div class="d">${d}</div></div>`;
-  const recs = `<div class="sec"><h3>Personal records</h3><p class="lead">Click a record to open that match.</p><div class="recs">
+  const recs = `<section class="sec" id="d-records" data-secid><h3>Personal records</h3><p class="lead">Click a record to open that match.</p><div class="recs">
     ${rc(recK, recK?.k, 'most kills')}${rc(recA, f1(recA?.adr), 'best ADR')}${rc(recKd, f2(recKd?.kd), 'best K/D')}
     ${rc(recUp, `<span class="up">${sgn(recUp?.d)}</span>`, 'biggest elo gain')}${rc(recDn, `<span class="down">${sgn(recDn?.d)}</span>`, 'biggest elo loss')}
     ${rs(sum(x => x.k5), 'aces', `${sum(x => x.k4)} quad kills`)}${rs(sum(x => x.k3), 'triple kills', 'all time')}${rs(sum(x => x.mvp).toLocaleString(), 'MVP rounds', 'all time')}
     ${rs(st.bestW, 'longest win streak', `worst losing run: ${st.bestL}`)}
-  </div></div>`;
+  </div></section>`;
   const head = `<div class="dhead">
-      <button class="btn ghost icon back" type="button" id="back" aria-label="Back to player list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
       ${avatar(me.nick, me.av, 'lg')}
-      <div class="who"><h2>${esc(me.nick)}</h2><div class="meta">${lvBadge(lvl, 'sm')}<span>${elo != null ? elo + ' elo' : ''}${g.region ? ' · ' + esc(g.region) : ''} · ${S.game.toUpperCase()}</span>${gapHtml}</div></div>
-      <div class="links"><a class="btn ghost" href="https://www.faceit.com/en/players/${encodeURIComponent(me.nick)}" target="_blank" rel="noopener">FACEIT profile<span class="sr">, opens in new tab</span> ↗</a>
-      <button class="btn ghost" type="button" id="share">${icon('link')}Copy link</button></div></div>`;
-  const noElo = !hasElo ? `<p class="notice" style="margin-top:16px">Elo history is temporarily unavailable. Retrying automatically — elo stats will appear here on their own.</p>` : '';
-  $('#detail').innerHTML = head + lvlHtml + noElo + (hasElo ? kpis + eloBox + `<div class="sec grid2">${formBox}${style}</div>` + awardsHtml + mapsBox + habits + recs : awardsHtml + `<div class="sec">${style}</div>`);
+      <div class="who"><h2>${esc(me.nick)}</h2><div class="meta">${g.region ? esc(g.region) + ', ' : ''}${S.game.toUpperCase()}, ${S.matches.length.toLocaleString()} matches tracked</div></div>
+      <div class="links"><a class="btn ghost" href="https://www.faceit.com/en/players/${encodeURIComponent(me.nick)}" target="_blank" rel="noopener" aria-label="FACEIT profile, opens in new tab">${icon('ext')}<span class="bl">FACEIT profile</span></a>
+      <button class="btn ghost" type="button" id="share" aria-label="Copy link">${icon('link')}<span class="bl">Copy link</span></button></div></div>`;
+  const noElo = !hasElo ? `<p class="notice" style="margin-top:16px">Elo history is temporarily unavailable. Retrying automatically, so elo stats will appear here on their own.</p>` : '';
+  const nav = hasElo ? secnav([['d-overview', 'Overview'], ['d-elo', 'Elo'], ['d-form', 'Form'], ['d-people', 'People'], ['d-maps', 'Maps'], ['d-habits', 'Habits'], ['d-records', 'Records']]) : '';
+  $('#detail').innerHTML = head + nav + noElo + (hasElo ? hero + eloBox + `<section class="sec grid2" id="d-form" data-secid>${formBox}${style}</section>` + awardsHtml + mapsBox + habits + recs : awardsHtml + `<div class="sec">${style}</div>`);
+  spy();
+  setNav('dash');
   $('#app').classList.add('detail-open');
   drawElo();
 }
@@ -624,7 +669,6 @@ async function select(id) {
   const e = S.index.get(id); if (!e) return;
   if (S.sel !== id) { S.f = { side:'all', res:'all', map:'all' }; S.sort = { key:'date', dir:-1 }; S.open.clear(); S.statLimit = 120; }
   S.sel = id; const token = ++S.token;
-  $('#dashBtn').setAttribute('aria-current', 'false');
   $$('#list .opt').forEach(o => o.setAttribute('aria-selected', o.dataset.id === id));
   $('#app').classList.add('detail-open');
   renderDetail(e);
@@ -709,7 +753,7 @@ function synergy(e, myAll) {
   if (!T && !V) return '';
   const k = (v, label, delta, fmt = x => x) => `<div class="kpi"><div class="v">${v}</div><div class="k">${label}</div>${delta != null && !isNaN(delta) ? `<div class="delta ${cls(delta)}">${fmt(delta)} vs your usual</div>` : ''}</div>`;
   const preN = tm.filter(x => x.pre).length;
-  return `<div class="sec"><h3>Synergy</h3><p class="lead">How you play with and against ${esc(e.nick)}, compared with your average.</p><div class="syn">
+  return `<div class="sec" id="p-syn" data-secid><h3>Synergy</h3><p class="lead">How you play with and against ${esc(e.nick)}, compared with your average.</p><div class="syn">
     ${T ? k(pct(T.wr), `your win rate with them (${T.n})`, T.wr - myAll.wr, v => `${v > 0 ? '+' : ''}${Math.round(v)} pts`) : ''}
     ${T ? k(f2(T.kd), 'your K/D with them', T.kd - myAll.kd, v => `${v > 0 ? '+' : ''}${v.toFixed(2)}`) : ''}
     ${T && T.adr != null ? k(f1(T.adr), 'your ADR with them', T.adr - myAll.adr, v => `${v > 0 ? '+' : ''}${v.toFixed(1)}`) : ''}
@@ -722,7 +766,7 @@ function synergy(e, myAll) {
 function compareBox(e) {
   const a = S.life?.lifetime || {}, b = e.life;
   const mg = S.me.prof?.games?.[S.game] || {}, tg = e.prof?.games?.[S.game] || {};
-  if (!b) return `<div class="sec"><h3>Head to head</h3><div class="skel"></div></div>`;
+  if (!b) return `<div class="sec" id="p-h2h" data-secid><h3>Head to head</h3><div class="skel"></div></div>`;
   const lf = (o, k) => o[k] != null && o[k] !== '' ? +o[k] : null;
   const lp = (o, k) => lf(o, k) == null ? null : lf(o, k) * 100;
   const rows = [
@@ -739,7 +783,7 @@ function compareBox(e) {
   let you = 0, them = 0;
   const body = rows.map(([l, x, y, fmt]) => { const ok = x != null && y != null && !isNaN(x) && !isNaN(y) && String(fmt(x)) !== String(fmt(y)); if (ok && l !== 'Matches') (x > y ? you++ : them++);
     return `<tr><td>${l}</td><td class="${ok && x > y ? 'better' : ''}">${fmt(x)}</td><td class="${ok && y > x ? 'better' : ''}">${fmt(y)}</td></tr>`; }).join('');
-  return `<div class="sec box"><h3>Head to head</h3><p class="sub">FACEIT lifetime stats · you lead in ${you}, they lead in ${them}</p>
+  return `<div class="sec box" id="p-h2h" data-secid><h3>Head to head</h3><p class="sub">FACEIT lifetime stats · you lead in ${you}, they lead in ${them}</p>
     <table class="cmp"><thead><tr><th>Stat</th><th>You</th><th>${esc(e.nick)}</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function renderDetail(e, partial) {
@@ -790,11 +834,12 @@ function renderDetail(e, partial) {
         <div class="meta">${tg ? `${lvBadge(tg.skill_level, 'sm')}<span>${tg.faceit_elo} elo${tg.region ? ' · ' + esc(tg.region) : ''}</span>` : ''}${vd ? `<span class="verdict" style="color:${vd[1]}">${vd[0]}</span>` : ''}</div>
         ${aka.length ? `<div class="aka">Also played as ${aka.map(esc).join(', ')}</div>` : ''}</div>
       <div class="links">
-        <a class="btn ghost" href="https://www.faceit.com/en/players/${encodeURIComponent(e.nick)}" target="_blank" rel="noopener">FACEIT profile<span class="sr">, opens in new tab</span> ↗</a>
-        <button class="btn ghost" type="button" id="share">${icon('link')}Copy link</button>
+        <a class="btn ghost" href="https://www.faceit.com/en/players/${encodeURIComponent(e.nick)}" target="_blank" rel="noopener" aria-label="FACEIT profile, opens in new tab">${icon('ext')}<span class="bl">FACEIT profile</span></a>
+        <button class="btn ghost" type="button" id="share" aria-label="Copy link">${icon('link')}<span class="bl">Copy link</span></button>
       </div>
     </div>
-    <div class="kpis">
+    ${secnav([['p-overview', 'Overview'], ...(hasElo ? [['p-syn', 'Synergy']] : []), ['p-act', 'Activity'], ['p-h2h', 'Head to head'], ['p-matches', 'Matches']])}
+    <div class="kpis" id="p-overview" data-secid>
       <div class="kpi"><div class="v">${e.games.length}</div><div class="k">games together</div></div>
       <div class="kpi"><div class="v">${wr == null ? '—' : wr + '%'}</div><div class="k">win rate as teammates · <span class="W">${tw}</span>–<span class="L">${tl}</span></div>
         ${wr == null ? '' : `<div class="bar" role="meter" aria-valuenow="${wr}" aria-valuemin="0" aria-valuemax="100" aria-label="Win rate as teammates"><span style="width:${wr}%"></span></div>`}</div>
@@ -802,13 +847,13 @@ function renderDetail(e, partial) {
       <div class="kpi"><div class="v sm">${fmtShort(e.last)}</div><div class="k">last game · first ${fmtDate(e.first)}</div></div>
     </div>
     ${hasElo ? synergy(e, myAll) : ''}
-    <div class="sec grid2">
+    <div class="sec grid2" id="p-act" data-secid>
       <div class="box"><h3>Activity</h3><p class="sub" id="chartSub" aria-live="polite"></p><div class="fig" id="chart" role="img"></div>
         <div class="legend" aria-hidden="true"><span><i style="background:#ff5500"></i>Teammates</span><span><i style="background:#8fa3ff"></i>Opponents</span></div></div>
       <div class="box">${mapsBox(e)}</div>
     </div>
     ${compareBox(e)}
-    <div class="sec"><h3>Every match together</h3><p class="lead">Select a match to see both teams. Click a name to jump to that player.</p>
+    <div class="sec" id="p-matches" data-secid><h3>Every match together</h3><p class="lead">Select a match to see both teams. Click a name to jump to that player.</p>
     <div class="toolbar" role="group" aria-label="Filter matches">
       <div class="chips" role="group" aria-label="Side">${chip('side', 'all', 'All')}${chip('side', 'team', `Teammate · ${tm.length}`)}${chip('side', 'vs', `Opponent · ${vs.length}`)}</div>
       <div class="chips" role="group" aria-label="Result">${chip('res', 'all', 'Any result')}${chip('res', 'win', 'Wins')}${chip('res', 'loss', 'Losses')}</div>
@@ -825,6 +870,8 @@ function renderDetail(e, partial) {
     ${e.games.length > S.statLimit ? `<div class="more"><button class="btn ghost" id="more" type="button">Load scores for ${Math.min(120, e.games.length - S.statLimit)} older games</button></div>` : ''}</div>`;
   if (focusKey) restoreFocus(focusKey);
   drawActivity(e);
+  spy();
+  setNav('players');
 }
 function focusSignature() {
   const a = document.activeElement; if (!a || !$('#detail').contains(a)) return null;
@@ -845,7 +892,7 @@ $('#detail').addEventListener('click', ev => {
     else toast(url);
     return;
   }
-  if (t.closest('#back')) { $('#app').classList.remove('detail-open'); $('#q').focus(); return; }
+  if (t.closest('#back')) { $('#app').classList.remove('detail-open'); setNav('players'); scrollTo({ top: 0 }); return; }
   const rg = t.closest('[data-range]'); if (rg) { S.eloRange = rg.dataset.range; $$('[data-range]').forEach(b => b.setAttribute('aria-pressed', b === rg)); drawElo(); return; }
   const msb = t.closest('[data-msort]'); if (msb) { const k = msb.dataset.msort; S.mapSort = S.mapSort.key === k ? { key:k, dir:-S.mapSort.dir } : { key:k, dir: k === 'map' ? 1 : -1 }; const y = scrollY; renderDash(); scrollTo({ top:y }); restoreFocus(`[data-msort="${k}"]`); return; }
   const hc = t.closest('[data-heat]'); if (hc) { $('#heatSub').textContent = hc.dataset.heat; return; }
@@ -901,13 +948,13 @@ async function loadMe(meP, game, withNick) {
       setTimeout(async () => { try { const n = await syncAll(false, true); if (n) rerenderCurrent(); } catch {} setProg(''); }, 0);
     } else await syncAll(true);
     $('#setup').classList.add('hidden'); $('#app').classList.remove('hidden');
-    ['#meChip', '#refresh', '#change'].forEach(s => $(s).classList.remove('hidden'));
+    ['#meChip', '#refresh', '#change', '#bnav'].forEach(s => $(s).classList.remove('hidden'));
     $('#meNick').textContent = S.me.nick; $('#meAv').outerHTML = avatar(S.me.nick, S.me.av, 'sm', 'meAv');
     renderList();
     announce(`Loaded ${S.matches.length} matches with ${S.index.size} players`);
     const e = withNick ? findByNick(withNick) : null;
     if (e) select(e.id);
-    else { renderDash(); if (matchMedia('(max-width:900px)').matches) $('#app').classList.remove('detail-open');
+    else { renderDash();
       if (withNick) { $('#q').value = withNick; renderList(); exactLookup(); $('#app').classList.remove('detail-open'); } }
   } catch (e) {
     $('#meErr').textContent = e.message; $('#meIn').focus();
@@ -969,7 +1016,7 @@ $('#refresh').addEventListener('click', async () => {
 });
 $('#change').addEventListener('click', () => {
   $('#app').classList.add('hidden'); $('#setup').classList.remove('hidden');
-  ['#meChip', '#refresh', '#change'].forEach(s => $(s).classList.add('hidden'));
+  ['#meChip', '#refresh', '#change', '#bnav'].forEach(s => $(s).classList.add('hidden'));
   S.sel = null; S.index = new Map(); S.matches = []; S.elo = []; clearTimeout(eloRetry.t); eloRetry.n = 0; S.me = null; $('#app').classList.remove('detail-open'); $('#q').value = ''; $('#notice').innerHTML = '';
   $('#detail').innerHTML = '';
   try { history.replaceState(null, '', location.pathname); } catch {}
@@ -983,10 +1030,22 @@ $('.logo').addEventListener('click', ev => {
   ev.preventDefault();
   $('#q').value = ''; $('#notice').innerHTML = ''; S.active = -1; renderList();
   renderDash();
-  if (matchMedia('(max-width:900px)').matches) $('#app').classList.remove('detail-open');
   scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   $('#main').focus({ preventScroll: true });
 });
+
+/* ---------- section jump links & bottom navigation ---------- */
+$('#detail').addEventListener('click', ev => {
+  const a = ev.target.closest('[data-jump]'); if (!a) return;
+  ev.preventDefault();
+  const el = document.getElementById(a.dataset.jump);
+  el?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  el?.setAttribute('tabindex', '-1'); el?.focus({ preventScroll: true });
+}, true);
+$$('.bnav [data-nav]').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.nav === 'dash') { openDash(); scrollTo({ top: 0 }); }
+  else { $('#app').classList.remove('detail-open'); setNav('players'); scrollTo({ top: 0 }); }
+}));
 
 /* ---------- automatic updates ---------- */
 // 1) If elo history fails, retry on its own (20s, 1m, 2m, 5m, then every 10m).
