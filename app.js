@@ -88,7 +88,7 @@ const resolvePlayer = p => p.kind === 'id' ? api('players/' + encodeURIComponent
 function compact(m) {
   const team = f => { const t = m.teams?.[f] || {}; return { i: t.team_id || f, n: t.nickname || t.name || f, p: (t.players || []).map(x => [x.player_id, x.nickname]) }; };
   return { id:m.match_id, t:m.started_at || m.finished_at || 0, c:m.competition_name || m.game_mode || '', u:(m.faceit_url || '').replace('{lang}', 'en'),
-           w:m.results?.winner || '', a:team('faction1'), b:team('faction2') };
+           w:m.results?.winner || '', a:team('faction1'), b:team('faction2'), ct:m.competition_type || '', gm:m.game_mode || '' };
 }
 async function fetchHistory(pid, game, from, onProg) {
   const seen = new Set(), out = [];
@@ -104,6 +104,26 @@ async function fetchHistory(pid, game, from, onProg) {
     to = min;
   }
   return out;
+}
+
+/* FACEIT's own "5v5" total counts matchmaking + hubs (clubs); tournaments and other modes are listed separately. */
+function matchCount() {
+  let queue = 0, hub = 0, champ = 0, other = 0;
+  for (const m of S.matches) {
+    const five = !m.gm || m.gm === '5v5';
+    if (five && m.ct === 'matchmaking') queue++;
+    else if (five && m.ct === 'hub') hub++;
+    else if (five && m.ct === 'championship') champ++;
+    else if (five && !m.ct) queue++;          // unknown type: treat as queue
+    else other++;
+  }
+  return { queue, hub, champ, other, main: queue + hub, all: S.matches.length };
+}
+function countLine() {
+  const c = matchCount(), extra = [];
+  if (c.champ) extra.push(`${c.champ} tournament`);
+  if (c.other) extra.push(`${c.other} other mode${c.other > 1 ? 's' : ''}`);
+  return `${c.main.toLocaleString()} matches${extra.length ? ` (plus ${extra.join(' and ')})` : ''}`;
 }
 
 /* ---------- Elo history (faceit.com stats endpoint) ---------- */
@@ -395,7 +415,7 @@ async function exactLookup() {
       $('#notice').innerHTML = `<div class="notice ok">Found <b>${esc(pl.nickname)}</b>: you played ${e.games.length} game${e.games.length > 1 ? 's' : ''} together.</div>`;
       select(pl.player_id);
     } else {
-      $('#notice').innerHTML = `<div class="notice"><b>${esc(pl.nickname)}</b> exists on FACEIT, but you have <b>never</b> played a ${S.game.toUpperCase()} match with them (${S.matches.length.toLocaleString()} matches checked).</div>`;
+      $('#notice').innerHTML = `<div class="notice"><b>${esc(pl.nickname)}</b> exists on FACEIT, but you have <b>never</b> played a ${S.game.toUpperCase()} match with them (${S.matches.length.toLocaleString()} matches checked, tournaments included).</div>`;
     }
   } catch (e) { $('#notice').innerHTML = `<div class="notice">${esc(e.message)}</div>`; }
 }
@@ -532,7 +552,7 @@ function renderDash() {
         ['Streak', curStr, `best ${st.bestW}W, worst ${st.bestL}L`],
       ])}
       ${strip([
-        ['Matches', (all?.n ?? S.matches.length).toLocaleString(), all ? `${all.w}W ${all.l}L` : ''],
+        ['Matches', matchCount().main.toLocaleString(), `${matchCount().queue.toLocaleString()} queue, ${matchCount().hub.toLocaleString()} hubs`],
         ['Win rate', pct(all?.wr), ''],
         ['K/D', f2(all?.kd), ''],
         ['ADR', f1(all?.adr), ''],
@@ -643,7 +663,7 @@ function renderDash() {
   </div></section>`;
   const head = `<div class="dhead">
       ${avatar(me.nick, me.av, 'lg')}
-      <div class="who"><h2>${esc(me.nick)}</h2><div class="meta">${g.region ? esc(g.region) + ', ' : ''}${S.game.toUpperCase()}, ${S.matches.length.toLocaleString()} matches tracked</div></div>
+      <div class="who"><h2>${esc(me.nick)}</h2><div class="meta">${g.region ? esc(g.region) + ', ' : ''}${S.game.toUpperCase()}, ${countLine()}</div></div>
       <div class="links"><a class="btn ghost" href="https://www.faceit.com/en/players/${encodeURIComponent(me.nick)}" target="_blank" rel="noopener" aria-label="FACEIT profile, opens in new tab">${icon('ext')}<span class="bl">FACEIT profile</span></a>
       <button class="btn ghost" type="button" id="share" aria-label="Copy link">${icon('link')}<span class="bl">Copy link</span></button></div></div>`;
   const noElo = !hasElo ? `<p class="notice" style="margin-top:16px">Elo history is temporarily unavailable. Retrying automatically, so elo stats will appear here on their own.</p>` : '';
@@ -1011,7 +1031,7 @@ async function loadMe(meP, game, withNick) {
     S.index = new Map(); S.elo = []; S.life = null;
     store.set('ftf:me', { id: me.player_id, game });
     // Show cached data instantly if we have it; fetch updates in the background.
-    const cachedH = store.get(`ftf:h:${me.player_id}:${game}`), cachedE = store.get(`ftf:e:${me.player_id}:${game}`);
+    const cachedH = store.get(`ftf:h2:${me.player_id}:${game}`), cachedE = store.get(`ftf:e:${me.player_id}:${game}`);
     const fromCache = Array.isArray(cachedH) && cachedH.length > 0;
     if (fromCache) {
       S.matches = cachedH.sort((x, y) => y.t - x.t); S.elo = (cachedE || []).sort((x, y) => x.t - y.t);
@@ -1053,10 +1073,10 @@ async function syncAll(initial, silent) {
 function updateChip() {
   const pk = S.elo.reduce((m, x) => x.e != null && x.e > m ? x.e : m, -Infinity), cur = S.me.prof?.games?.[S.game]?.faceit_elo ?? S.elo.at(-1)?.e;
   const gapTxt = isFinite(pk) && cur != null ? (cur >= pk ? ' · at peak' : ` · ${sgn(cur - pk)} from peak`) : '';
-  $('#meInfo').textContent = `${S.matches.length.toLocaleString()} matches${cur != null ? ` · ${cur} elo` : ''}${gapTxt}`;
+  $('#meInfo').textContent = `${matchCount().main.toLocaleString()} matches${cur != null ? ` · ${cur} elo` : ''}${gapTxt}`;
 }
 async function syncHistory(onProg) {
-  const ck = `ftf:h:${S.me.id}:${S.game}`, cached = store.get(ck) || [];
+  const ck = `ftf:h2:${S.me.id}:${S.game}`, cached = store.get(ck) || [];
   const from = cached.length ? Math.max(START, cached.reduce((a, m) => Math.max(a, m.t), 0) - 86400) : START;
   const fresh = await fetchHistory(S.me.id, S.game, from, onProg);
   const byId = new Map(cached.map(m => [m.id, m])); for (const m of fresh) byId.set(m.id, m);
@@ -1157,6 +1177,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 addEventListener('online', () => { if (S.me && !S.elo.length) { eloRetry.n = 0; scheduleEloRetry(); } autoSync(); });
 
 /* ---------- start ---------- */
+try { for (const k of Object.keys(localStorage)) if (k.startsWith('ftf:h:')) localStorage.removeItem(k); } catch {}   // old cache format
 const qs = new URLSearchParams(location.search), saved = store.get('ftf:me');
 const g0 = qs.get('game') === 'csgo' ? 'csgo' : (qs.has('me') ? 'cs2' : saved?.game || 'cs2');
 S.game = g0; $$('.seg [data-game]').forEach(x => x.setAttribute('aria-pressed', x.dataset.game === g0));
