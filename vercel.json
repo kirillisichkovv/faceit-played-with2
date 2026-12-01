@@ -1,1 +1,6 @@
-{ "functions": { "api/faceit.js": { "maxDuration": 15 } } }
+{
+  "functions": { "api/faceit.js": { "maxDuration": 15 } },
+  "headers": [
+    { "source": "/(app.js|app.css|index.html|)", "headers": [ { "key": "Cache-Control", "value": "no-cache, must-revalidate" } ] }
+  ]
+}
