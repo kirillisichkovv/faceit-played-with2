@@ -109,7 +109,7 @@ async function fetchHistory(pid, game, from, onProg) {
 /* FACEIT's own "5v5" total counts matchmaking + hubs (clubs); tournaments and other modes are listed separately. */
 function matchCount() {
   let queue = 0, hub = 0, champ = 0, other = 0;
-  for (const m of S.matches) {
+  for (const m of S.matchesAll || S.matches) {
     const five = !m.gm || m.gm === '5v5';
     if (five && m.ct === 'matchmaking') queue++;
     else if (five && m.ct === 'hub') hub++;
@@ -117,13 +117,12 @@ function matchCount() {
     else if (five && !m.ct) queue++;          // unknown type: treat as queue
     else other++;
   }
-  return { queue, hub, champ, other, main: queue + hub, all: S.matches.length };
+  return { queue, hub, champ, other, main: queue + hub, all: (S.matchesAll || S.matches).length };
 }
+const isMain = m => (!m.gm || m.gm === '5v5') && (!m.ct || m.ct === 'matchmaking' || m.ct === 'hub');
 function countLine() {
-  const c = matchCount(), extra = [];
-  if (c.champ) extra.push(`${c.champ} tournament`);
-  if (c.other) extra.push(`${c.other} other mode${c.other > 1 ? 's' : ''}`);
-  return `${c.main.toLocaleString()} matches${extra.length ? ` (plus ${extra.join(' and ')})` : ''}`;
+  const c = matchCount();
+  return `${c.main.toLocaleString()} matchmaking and club matches`;
 }
 
 /* ---------- Elo history (faceit.com stats endpoint) ---------- */
@@ -201,6 +200,9 @@ function rec(games) { let w = 0, l = 0; for (const g of games) { const r = won(g
 const eloSum = games => { let s = 0, n = 0; for (const g of games) { const d = S.eloBy.get(g.m.id)?.d; if (d != null) { s += d; n++; } } return n ? s : null; };
 function buildIndex() {
   const old = S.index, idx = new Map(), me = S.me.id;
+  S.matchesAll = S.matchesAll || S.matches;
+  S.matches = S.matchesAll.filter(isMain);
+  S.byIdAll = new Map(S.matchesAll.map(m => [m.id, m]));
   S.byId = new Map(S.matches.map(m => [m.id, m]));
   for (const m of S.matches) {
     const inA = m.a.p.some(x => x[0] === me), inB = m.b.p.some(x => x[0] === me);
@@ -227,6 +229,8 @@ function buildIndex() {
   joinElo();
 }
 function joinElo() {
+  S.eloAll = S.eloAll || S.elo;
+  S.elo = S.eloAll.filter(r => { const m = S.byIdAll?.get(r.m); return !m || isMain(m); });
   S.eloBy = new Map(); for (const r of S.elo) S.eloBy.set(r.m, r);
   for (const e of S.index.values()) {
     e.eloT = eloSum(e.games.filter(g => g.team));
@@ -415,7 +419,7 @@ async function exactLookup() {
       $('#notice').innerHTML = `<div class="notice ok">Found <b>${esc(pl.nickname)}</b>: you played ${e.games.length} game${e.games.length > 1 ? 's' : ''} together.</div>`;
       select(pl.player_id);
     } else {
-      $('#notice').innerHTML = `<div class="notice"><b>${esc(pl.nickname)}</b> exists on FACEIT, but you have <b>never</b> played a ${S.game.toUpperCase()} match with them (${S.matches.length.toLocaleString()} matches checked, tournaments included).</div>`;
+      $('#notice').innerHTML = `<div class="notice"><b>${esc(pl.nickname)}</b> exists on FACEIT, but you have <b>never</b> played a ${S.game.toUpperCase()} match with them (${S.matches.length.toLocaleString()} matchmaking and club matches checked).</div>`;
     }
   } catch (e) { $('#notice').innerHTML = `<div class="notice">${esc(e.message)}</div>`; }
 }
@@ -552,7 +556,7 @@ function renderDash() {
         ['Streak', curStr, `best ${st.bestW}W, worst ${st.bestL}L`],
       ])}
       ${strip([
-        ['Matches', matchCount().main.toLocaleString(), `${matchCount().queue.toLocaleString()} queue, ${matchCount().hub.toLocaleString()} hubs`],
+        ['Matches', matchCount().main.toLocaleString(), `${matchCount().queue.toLocaleString()} matchmaking, ${matchCount().hub.toLocaleString()} club`],
         ['Win rate', pct(all?.wr), ''],
         ['K/D', f2(all?.kd), ''],
         ['ADR', f1(all?.adr), ''],
@@ -1028,13 +1032,13 @@ async function loadMe(meP, game, withNick) {
       throw new Error('No FACEIT player with that exact nickname (it is case-sensitive).' + (items.length ? '' : ' Try pasting your profile link.'));
     }
     S.me = { id: me.player_id, nick: me.nickname, av: me.avatar || '', prof: me }; S.game = game;
-    S.index = new Map(); S.elo = []; S.life = null;
+    S.index = new Map(); S.elo = []; S.eloAll = null; S.matches = []; S.matchesAll = null; S.life = null;
     store.set('ftf:me', { id: me.player_id, game });
     // Show cached data instantly if we have it; fetch updates in the background.
     const cachedH = store.get(`ftf:h2:${me.player_id}:${game}`), cachedE = store.get(`ftf:e:${me.player_id}:${game}`);
     const fromCache = Array.isArray(cachedH) && cachedH.length > 0;
     if (fromCache) {
-      S.matches = cachedH.sort((x, y) => y.t - x.t); S.elo = (cachedE || []).sort((x, y) => x.t - y.t);
+      S.matchesAll = cachedH.sort((x, y) => y.t - x.t); S.eloAll = (cachedE || []).sort((x, y) => x.t - y.t);
       buildIndex(); updateChip();
       api(`players/${S.me.id}/stats/${game}`).then(d => { S.life = d; if (!S.sel) rerenderCurrent(); }).catch(() => {});
       setTimeout(async () => { try { const n = await syncAll(false, true); if (n) rerenderCurrent(); } catch {} setProg(''); }, 0);
@@ -1073,6 +1077,7 @@ async function syncAll(initial, silent) {
 function updateChip() {
   const pk = S.elo.reduce((m, x) => x.e != null && x.e > m ? x.e : m, -Infinity), cur = S.me.prof?.games?.[S.game]?.faceit_elo ?? S.elo.at(-1)?.e;
   const gapTxt = isFinite(pk) && cur != null ? (cur >= pk ? ' · at peak' : ` · ${sgn(cur - pk)} from peak`) : '';
+  $('#meChip').title = 'Matchmaking and club matches only. Tournaments and other modes are not counted.';
   $('#meInfo').textContent = `${matchCount().main.toLocaleString()} matches${cur != null ? ` · ${cur} elo` : ''}${gapTxt}`;
 }
 async function syncHistory(onProg) {
@@ -1080,18 +1085,18 @@ async function syncHistory(onProg) {
   const from = cached.length ? Math.max(START, cached.reduce((a, m) => Math.max(a, m.t), 0) - 86400) : START;
   const fresh = await fetchHistory(S.me.id, S.game, from, onProg);
   const byId = new Map(cached.map(m => [m.id, m])); for (const m of fresh) byId.set(m.id, m);
-  S.matches = [...byId.values()].sort((a, b) => b.t - a.t);
-  for (const m of S.matches) delete m.mine;
-  if (!store.set(ck, S.matches)) toast('Too many matches to cache. They will reload on each visit.');
+  S.matchesAll = [...byId.values()].sort((a, b) => b.t - a.t);
+  for (const m of S.matchesAll) delete m.mine;
+  if (!store.set(ck, S.matchesAll)) toast('Too many matches to cache. They will reload on each visit.');
 }
 async function syncElo(onProg) {
   const ck = `ftf:e:${S.me.id}:${S.game}`, cached = store.get(ck) || [];
   const known = new Set(cached.map(r => r.key));
   const fresh = await fetchElo(S.me.id, S.game, known, onProg);
   const byKey = new Map(cached.map(r => [r.key, r])); for (const r of fresh) byKey.set(r.key, r);
-  S.elo = [...byKey.values()].sort((a, b) => a.t - b.t);
+  S.eloAll = [...byKey.values()].sort((a, b) => a.t - b.t);
   S.eloOk = true;
-  store.set(ck, S.elo);
+  store.set(ck, S.eloAll);
 }
 
 $('#meForm').addEventListener('submit', ev => {
@@ -1109,7 +1114,7 @@ $('#refresh').addEventListener('click', async () => {
 $('#change').addEventListener('click', () => {
   $('#app').classList.add('hidden'); $('#setup').classList.remove('hidden');
   ['#meChip', '#refresh', '#change', '#bnav', '#hdDash'].forEach(s => $(s).classList.add('hidden'));
-  S.sel = null; S.index = new Map(); S.matches = []; S.elo = []; clearTimeout(eloRetry.t); eloRetry.n = 0; S.me = null; $('#app').classList.remove('detail-open'); $('#q').value = ''; $('#notice').innerHTML = '';
+  S.sel = null; S.index = new Map(); S.matches = []; S.matchesAll = null; S.elo = []; S.eloAll = null; clearTimeout(eloRetry.t); eloRetry.n = 0; S.me = null; $('#app').classList.remove('detail-open'); $('#q').value = ''; $('#notice').innerHTML = '';
   $('#detail').innerHTML = '';
   try { history.replaceState(null, '', location.pathname); } catch {}
   $('#meIn').value = ''; $('#meIn').focus();
