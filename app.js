@@ -113,14 +113,23 @@ function eloRec(x) {
     map: String(x.i1 || '').replace(/^de_/, ''), r: +x.i12 || 0, pre: !!x.premade, mode: x.gameMode || '' };
 }
 async function fetchElo(pid, game, known, onProg) {
-  const out = [];
-  for (let page = 0; page < 80; page++) {
-    const d = await api(`stats/v1/stats/time/users/${pid}/games/${game}`, { page, size:100 });
+  // FACEIT caps page offsets at 200, so page backwards in time with `to` (ms) instead.
+  const out = [], seen = new Set();
+  let to = null;
+  for (let i = 0; i < 200; i++) {
+    let d;
+    try { d = await api(`stats/v1/stats/time/users/${pid}/games/${game}`, to ? { page:0, size:100, to } : { page:0, size:100 }); }
+    catch (e) { if (!out.length) throw e; break; }   // keep what we already have
     if (!Array.isArray(d) || !d.length) break;
-    let hit = false;
-    for (const x of d) { const r = eloRec(x); if (known.has(r.key)) hit = true; else out.push(r); }
+    let hit = false, added = 0, oldest = Infinity;
+    for (const x of d) {
+      const r = eloRec(x); oldest = Math.min(oldest, x.date || x.created_at || Infinity);
+      if (known.has(r.key)) { hit = true; continue; }
+      if (!seen.has(r.key)) { seen.add(r.key); out.push(r); added++; }
+    }
     onProg?.(out.length);
-    if (hit || d.length < 100) break;
+    if (hit || d.length < 100 || !added || !isFinite(oldest)) break;
+    to = oldest - 1;
   }
   return out;
 }
