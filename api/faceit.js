@@ -20,7 +20,7 @@ module.exports = async function handler(req, res) {
     res.end(body);
   };
   if (!rule) return send(400, '{"error":"endpoint not allowed"}');
-  const key = process.env.FACEIT_API_KEY;
+  const key = (process.env.FACEIT_API_KEY || '').trim().replace(/^bearer\s+/i, '').replace(/^["']|["']$/g, '');
   if (!key) return send(500, '{"error":"FACEIT_API_KEY is not set on the server"}');
   try {
     const r = await fetch('https://open.faceit.com/data/v4/' + p + url.search, {

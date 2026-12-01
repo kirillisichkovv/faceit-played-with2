@@ -131,7 +131,11 @@ async function api(p, params = {}) {
     if (r.status === 429) { await sleep(1500 * (i + 1)); continue; }
     if (r.status === 404) return null;
     if (r.status === 401 || r.status === 403) throw new Error('FACEIT rejected the site\'s API key (' + r.status + ').');
-    if (!r.ok) throw new Error('FACEIT API error ' + r.status);
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      if (body.error === 'invalid_token') throw new Error('FACEIT does not recognise the site\'s API key. Use a Server side key from developers.faceit.com (App Studio → your app → API Keys) as FACEIT_API_KEY in Vercel, then redeploy.');
+      throw new Error('FACEIT API error ' + r.status + (body.error ? ': ' + (body.error_description || body.error) : ''));
+    }
     return r.json();
   }
   throw new Error('FACEIT rate limit reached — wait a minute and try again.');
