@@ -62,6 +62,7 @@ async function api(p, params = {}) {
     try { r = await fetch(url); }
     catch { throw new Error('Could not reach the server. Check your connection and try again.'); }
     if (r.status === 429) { await sleep(1500 * (i + 1)); continue; }
+    if (r.status >= 500 && i < 2) { await sleep(800 * (i + 1)); continue; }   // brief outage: try again
     if (r.status === 404) return null;
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
@@ -525,7 +526,7 @@ function renderDash() {
       <div class="who"><h2>${esc(me.nick)}</h2><div class="meta">${lvBadge(lvl, 'sm')}<span>${elo != null ? elo + ' elo' : ''}${g.region ? ' · ' + esc(g.region) : ''} · ${S.game.toUpperCase()}</span></div></div>
       <div class="links"><a class="btn ghost" href="https://www.faceit.com/en/players/${encodeURIComponent(me.nick)}" target="_blank" rel="noopener">FACEIT profile<span class="sr">, opens in new tab</span> ↗</a>
       <button class="btn ghost" type="button" id="share">${icon('link')}Copy link</button></div></div>`;
-  const noElo = !hasElo ? `<p class="notice" style="margin-top:16px">Elo history isn't available right now, so elo-based stats are hidden. Everything else still works.</p>` : '';
+  const noElo = !hasElo ? `<p class="notice" style="margin-top:16px">Elo history is temporarily unavailable. Retrying automatically — elo stats will appear here on their own.</p>` : '';
   $('#detail').innerHTML = head + lvlHtml + noElo + (hasElo ? kpis + eloBox + `<div class="sec grid2">${formBox}${style}</div>` + awardsHtml + mapsBox + habits + recs : awardsHtml + `<div class="sec">${style}</div>`);
   $('#app').classList.add('detail-open');
   drawElo();
@@ -899,20 +900,22 @@ async function loadMe(meP, game, withNick) {
   }
   setProg(''); $('#meBtn').disabled = false; busy = false;
 }
-async function syncAll(initial) {
+async function syncAll(initial, silent) {
   const before = S.matches.length;
+  S.lastSync = Date.now();
   let hN = 0, eN = 0;
   const prog = () => setProg(`Loading… ${hN.toLocaleString()} matches · ${eN.toLocaleString()} elo records`);
   const [h] = await Promise.all([
     syncHistory(n => { hN = n; prog(); }),
-    syncElo(n => { eN = n; prog(); }).catch(() => { S.eloOk = false; }),
+    syncElo(n => { eN = n; prog(); }).then(() => { eloRetry.n = 0; }).catch(() => { S.eloOk = false; scheduleEloRetry(); }),
     api(`players/${S.me.id}/stats/${S.game}`).then(d => { S.life = d; }).catch(() => {}),
     initial ? null : api('players/' + S.me.id).then(d => { if (d) { S.me.prof = d; S.me.av = d.avatar || S.me.av; } }).catch(() => {}),
   ]);
   buildIndex();
   $('#meInfo').textContent = `${S.matches.length.toLocaleString()} matches · ${S.index.size.toLocaleString()} players`;
-  if (!initial) { const n = S.matches.length - before; toast(n ? `${n} new match${n > 1 ? 'es' : ''} added` : 'You\'re up to date'); }
-  return h;
+  const added = S.matches.length - before;
+  if (!initial && (added || !silent)) toast(added ? `${added} new match${added > 1 ? 'es' : ''} added` : 'You\'re up to date');
+  return added;
 }
 async function syncHistory(onProg) {
   const ck = `ftf:h:${S.me.id}:${S.game}`, cached = store.get(ck) || [];
@@ -948,11 +951,48 @@ $('#refresh').addEventListener('click', async () => {
 $('#change').addEventListener('click', () => {
   $('#app').classList.add('hidden'); $('#setup').classList.remove('hidden');
   ['#meChip', '#refresh', '#change'].forEach(s => $(s).classList.add('hidden'));
-  S.sel = null; S.index = new Map(); S.matches = []; S.elo = []; $('#app').classList.remove('detail-open'); $('#q').value = ''; $('#notice').innerHTML = '';
+  S.sel = null; S.index = new Map(); S.matches = []; S.elo = []; clearTimeout(eloRetry.t); eloRetry.n = 0; S.me = null; $('#app').classList.remove('detail-open'); $('#q').value = ''; $('#notice').innerHTML = '';
   $('#detail').innerHTML = '';
   try { history.replaceState(null, '', location.pathname); } catch {}
   $('#meIn').value = ''; $('#meIn').focus();
 });
+
+/* ---------- automatic updates ---------- */
+// 1) If elo history fails, retry on its own (20s, 1m, 2m, 5m, then every 10m).
+const eloRetry = { n: 0, t: 0 };
+function scheduleEloRetry() {
+  clearTimeout(eloRetry.t);
+  const waits = [20, 60, 120, 300, 600], wait = waits[Math.min(eloRetry.n, waits.length - 1)] * 1000;
+  eloRetry.n++;
+  eloRetry.t = setTimeout(async () => {
+    if (!S.me) return;
+    const had = S.elo.length;
+    try {
+      await syncElo();
+      joinElo(); eloRetry.n = 0;
+      if (S.elo.length && !had) { toast('Elo history loaded'); rerenderCurrent(); }
+    } catch { scheduleEloRetry(); }
+  }, wait);
+}
+function rerenderCurrent() {
+  if ($('#app').classList.contains('hidden')) return;
+  const y = scrollY;
+  renderList();
+  const e = S.index.get(S.sel);
+  if (e) renderDetail(e, true); else if ($('#detail').innerHTML) renderDash();
+  scrollTo({ top: y });
+}
+// 2) Check for new matches every 5 minutes while the tab is open, and when you come back to it.
+let autoBusy = false;
+async function autoSync() {
+  if (autoBusy || busy || !S.me || $('#app').classList.contains('hidden') || document.visibilityState !== 'visible') return;
+  autoBusy = true;
+  try { const added = await syncAll(false, true); if (added) rerenderCurrent(); } catch {}
+  setProg(''); autoBusy = false;
+}
+setInterval(autoSync, 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.lastSync || 0) > 2 * 60 * 1000) autoSync(); });
+addEventListener('online', () => { if (S.me && !S.elo.length) { eloRetry.n = 0; scheduleEloRetry(); } autoSync(); });
 
 /* ---------- start ---------- */
 const qs = new URLSearchParams(location.search), saved = store.get('ftf:me');
