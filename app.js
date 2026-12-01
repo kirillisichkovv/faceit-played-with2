@@ -397,6 +397,12 @@ function renderDash() {
   const peak = withElo.reduce((b, x) => (!b || x.e > b.e ? x : b), null);
   const low = withElo.reduce((b, x) => (!b || x.e < b.e ? x : b), null);
   const month = asc.filter(x => x.t > Date.now() / 1000 - 30 * 86400), monthElo = agg(month)?.elo;
+  const peakE = peak ? Math.max(peak.e, elo ?? -Infinity) : null;          // live elo can be newer than the history
+  const gap = peakE != null && elo != null ? elo - peakE : null;           // 0 = at peak, negative = below
+  const atPeak = gap === 0;
+  const gapHtml = gap == null ? '' : atPeak
+    ? '<span class="verdict" style="color:var(--gold)">At peak elo</span>'
+    : `<span class="verdict" style="color:var(--loss)">${sgn(gap)} from peak</span>`;
   const st = streaks(asc), all = agg(asc), last20 = agg(asc.slice(-20));
   const life = S.life?.lifetime || {};
   const hasElo = asc.length > 0;
@@ -405,14 +411,14 @@ function renderDash() {
   if (elo != null) {
     const L = levelOf(elo), lo = LV[L - 1] + (L > 1 ? 1 : 0), hi = L < 10 ? LV[L] + 1 : null;
     const p = hi ? Math.max(0, Math.min(100, 100 * (elo - lo) / (hi - lo))) : 100;
-    lvlHtml = `<div class="lvlcard">${lvBadge(lvl || L)}<div><div class="big">${elo}</div><div class="hint">current elo</div></div>
+    lvlHtml = `<div class="lvlcard">${lvBadge(lvl || L)}<div><div class="big">${elo}</div><div class="hint">current elo</div>${gap == null ? '' : `<div style="margin-top:4px">${gapHtml}</div>`}</div>
       <div class="grow"><div class="bar" role="meter" aria-valuenow="${Math.round(p)}" aria-valuemin="0" aria-valuemax="100" aria-label="Progress to next level"><span style="width:${p}%"></span></div>
       <div class="hint">${hi ? `<b class="G">${hi - elo}</b> elo to level ${L + 1} · ${L > 1 ? `${elo - lo + 1} above level ${L - 1}` : ''}` : 'Max level reached'}</div></div></div>`;
   }
   const kpi = (v, k, extra = '') => `<div class="kpi"><div class="v">${v}</div><div class="k">${k}</div>${extra}</div>`;
   const curStr = st.curW == null ? '—' : `<span class="${st.curW ? 'W' : 'L'}">${st.cur}${st.curW ? 'W' : 'L'}</span>`;
   const kpis = `<div class="kpis">
-    ${kpi(peak ? `<span class="G">${peak.e}</span>` : '—', `peak elo${peak ? ' · ' + fmtDate(peak.t) : ''}`)}
+    ${kpi(peakE != null ? `<span class="G">${peakE}</span>` : '—', `peak elo${peak ? ' · ' + (atPeak && elo > peak.e ? 'now' : fmtDate(peak.t)) : ''}`, gap == null ? '' : `<div class="k" style="margin-top:2px">${atPeak ? '<b class="G">You are at your peak</b>' : `you are <b class="down">${Math.abs(gap)}</b> below it`}</div>`)}
     ${kpi(low ? low.e : '—', `lowest elo${low ? ' · ' + fmtDate(low.t) : ''}`)}
     ${kpi(monthElo != null ? `<span class="${cls(monthElo)}">${sgn(monthElo)}</span>` : '—', `elo last 30 days · ${month.length} games`)}
     ${kpi(curStr, `current streak · best ${st.bestW}W, worst ${st.bestL}L`)}
@@ -523,7 +529,7 @@ function renderDash() {
   const head = `<div class="dhead">
       <button class="btn ghost icon back" type="button" id="back" aria-label="Back to player list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
       ${avatar(me.nick, me.av, 'lg')}
-      <div class="who"><h2>${esc(me.nick)}</h2><div class="meta">${lvBadge(lvl, 'sm')}<span>${elo != null ? elo + ' elo' : ''}${g.region ? ' · ' + esc(g.region) : ''} · ${S.game.toUpperCase()}</span></div></div>
+      <div class="who"><h2>${esc(me.nick)}</h2><div class="meta">${lvBadge(lvl, 'sm')}<span>${elo != null ? elo + ' elo' : ''}${g.region ? ' · ' + esc(g.region) : ''} · ${S.game.toUpperCase()}</span>${gapHtml}</div></div>
       <div class="links"><a class="btn ghost" href="https://www.faceit.com/en/players/${encodeURIComponent(me.nick)}" target="_blank" rel="noopener">FACEIT profile<span class="sr">, opens in new tab</span> ↗</a>
       <button class="btn ghost" type="button" id="share">${icon('link')}Copy link</button></div></div>`;
   const noElo = !hasElo ? `<p class="notice" style="margin-top:16px">Elo history is temporarily unavailable. Retrying automatically — elo stats will appear here on their own.</p>` : '';
@@ -912,7 +918,9 @@ async function syncAll(initial, silent) {
     initial ? null : api('players/' + S.me.id).then(d => { if (d) { S.me.prof = d; S.me.av = d.avatar || S.me.av; } }).catch(() => {}),
   ]);
   buildIndex();
-  $('#meInfo').textContent = `${S.matches.length.toLocaleString()} matches · ${S.index.size.toLocaleString()} players`;
+  const pk = S.elo.reduce((m, x) => x.e != null && x.e > m ? x.e : m, -Infinity), cur = S.me.prof?.games?.[S.game]?.faceit_elo ?? S.elo.at(-1)?.e;
+  const gapTxt = isFinite(pk) && cur != null ? (cur >= pk ? ' · at peak' : ` · ${sgn(cur - pk)} from peak`) : '';
+  $('#meInfo').textContent = `${S.matches.length.toLocaleString()} matches${cur != null ? ` · ${cur} elo` : ''}${gapTxt}`;
   const added = S.matches.length - before;
   if (!initial && (added || !silent)) toast(added ? `${added} new match${added > 1 ? 'es' : ''} added` : 'You\'re up to date');
   return added;
