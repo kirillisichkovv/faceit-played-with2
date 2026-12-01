@@ -154,6 +154,14 @@ async function fetchElo(pid, game, known, onProg) {
   }
   return out;
 }
+/* Elo change over a period = elo at the end minus elo just before the period (includes FACEIT adjustments). */
+function eloDiff(rows, fromIdx) {
+  const withE = S.elo.filter(x => x.e != null); if (!withE.length || !rows.length) return null;
+  const startT = rows[0].t, end = [...rows].reverse().find(x => x.e != null); if (!end) return null;
+  const before = [...withE].reverse().find(x => x.t < startT);
+  if (before) return end.e - before.e;
+  const first = rows.find(x => x.e != null); return first ? end.e - first.e + (first.d || 0) : null;
+}
 function agg(rs) {
   const n = rs.length; if (!n) return null;
   let w = 0, k = 0, d = 0, hs = 0, adr = 0, adrN = 0, r = 0, elo = 0, eloN = 0;
@@ -232,6 +240,14 @@ function joinElo() {
   S.eloAll = S.eloAll || S.elo;
   // Excluded match types never carry elo, but never drop a row that changed elo, just in case.
   S.elo = S.eloAll.filter(r => { const m = S.byIdAll?.get(r.m); return !m || isMain(m) || (r.d != null && r.d !== 0); });
+  // FACEIT only records the per-match change since 2025. For older matches, derive it from the elo
+  // before and after the match (only when the jump is a normal single-match size, not an adjustment).
+  let prev = null;
+  for (const r of S.elo) {
+    if (r.e == null) continue;
+    if ((r.d == null || r.dv) && prev) { const diff = r.e - prev.e; if (Math.abs(diff) <= 75) { r.d = diff; r.dv = 1; } else if (r.dv) { r.d = null; r.dv = 0; } }
+    prev = r;
+  }
   S.eloBy = new Map(); for (const r of S.elo) S.eloBy.set(r.m, r);
   for (const e of S.index.values()) {
     e.eloT = eloSum(e.games.filter(g => g.team));
@@ -524,7 +540,7 @@ function renderDash() {
   const asc = S.elo, withElo = asc.filter(x => x.e != null);
   const peak = withElo.reduce((b, x) => (!b || x.e > b.e ? x : b), null);
   const low = withElo.reduce((b, x) => (!b || x.e < b.e ? x : b), null);
-  const month = asc.filter(x => x.t > Date.now() / 1000 - 30 * 86400), monthElo = agg(month)?.elo;
+  const month = asc.filter(x => x.t > Date.now() / 1000 - 30 * 86400), monthElo = month.length ? eloDiff(month) : 0;
   const peakE = peak ? Math.max(peak.e, elo ?? -Infinity) : null;          // live elo can be newer than the history
   const gap = peakE != null && elo != null ? elo - peakE : null;           // 0 = at peak, negative = below
   const atPeak = gap === 0;
@@ -588,7 +604,7 @@ function renderDash() {
   const formBox = `<div class="box"><h3>Recent form</h3><p class="sub">Last ${last.length} matches · click one to open the room</p>${formStrip}
     ${last20 ? `<table class="cmp"><thead><tr><th>Metric</th><th>Last 20</th><th>All time</th></tr></thead><tbody>
       ${row('Win rate', last20.wr, all.wr, pct)}${row('K/D', last20.kd, all.kd, f2)}${row('ADR', last20.adr, all.adr, f1)}${row('Headshot %', last20.hsp, all.hsp, pct)}${row('K/R', last20.kr, all.kr, f2)}
-      <tr><td>Elo change</td><td class="${cls(last20.elo)}">${sgn(last20.elo)}</td><td class="${cls(all.elo)}">${sgn(all.elo)}</td></tr></tbody></table>` : ''}${formVerdict}</div>`;
+      <tr><td>Elo change</td><td class="${cls(eloDiff(asc.slice(-20)))}">${sgn(eloDiff(asc.slice(-20)))}</td><td class="${cls(eloDiff(asc))}">${sgn(eloDiff(asc))}</td></tr></tbody></table>` : ''}${formVerdict}</div>`;
   // playstyle
   const m = (label, val, max, fmt, note) => val == null || isNaN(val) ? '' : `<div class="meter"><div class="row"><span>${label}</span><b>${fmt(val)}</b></div><div class="bar" aria-hidden="true"><span style="width:${Math.min(100, 100 * val / max)}%"></span></div>${note ? `<div class="hint">${note}</div>` : ''}</div>`;
   const lf = k => life[k] != null && life[k] !== '' ? +life[k] : null;
