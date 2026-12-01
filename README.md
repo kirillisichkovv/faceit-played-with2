@@ -1,21 +1,25 @@
 # FACEIT Played-With Finder
 
-Look up whether you've played with someone on FACEIT, and see every match you played together.
+Your FACEIT stats plus everyone you've played with.
 
-## Setup (one time)
-1. Install Node.js 18 or newer (https://nodejs.org).
-2. Get a FACEIT API key: https://developers.faceit.com → log in → App Studio → create an app → API Keys → create a **Server side** key.
+- **Dashboard:** level progress, current / peak / lowest elo, elo chart, recent form vs all-time, hall of fame (best teammate, lucky charm, bad omen, nemesis, favourite victim, arch-rival, longest friendship), map pool with elo per map, habits (prime-time heatmap, session fatigue, tilt meter, solo vs party), playstyle and personal records.
+- **Players:** fuzzy nickname search (numbers/leetspeak, symbols, accents, Cyrillic look-alikes, typos, old nicknames), exact lookup and profile links. Lists: most played, recent, best duo, rivals.
+- **Player page:** verdict, their level/elo, synergy (your win rate, K/D, ADR and elo with/against them vs your usual), head to head, activity, maps, every match with filters, sorting, elo change and both rosters.
 
-## Run
+## Deploy (Vercel)
+1. Import this repo in Vercel (preset "Other", no build).
+2. Add `FACEIT_API_KEY` = a **Server side** key from https://developers.faceit.com.
+3. Deploy.
+
+Elo history comes from the unofficial faceit.com stats endpoint (no key). If it ever stops working, elo-based stats hide and everything else keeps working.
+
+## Run locally
 ```
 node server.js YOUR_FACEIT_API_KEY
 ```
-Then open http://localhost:5173
+Open http://localhost:5173
 
-## How it works
-- Enter your nickname or profile link. Your full match history is downloaded once and cached in the browser; "Check for new matches" only fetches new ones.
-- Search box:
-  - typing = fuzzy search over everyone you've played with (handles numbers/leetspeak like n1k0 ↔ niko, symbols, accents, some Cyrillic look-alikes, small typos, and old nicknames)
-  - Enter = also asks FACEIT for that exact nickname, so you find players who renamed, or get told clearly that you never played with them
-  - paste a profile link (https://www.faceit.com/en/players/NAME) + Enter = jumps straight to that player
-- Player view: games together, record as teammates and against them, and a list of every match with map, score, both K-D lines and a link to the match room.
+## Files
+- `index.html`, `app.css`, `app.js` — the app
+- `api/faceit.js` — serverless proxy (adds the key; only allows the endpoints the app uses)
+- `server.js` — local runner
