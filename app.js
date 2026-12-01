@@ -212,99 +212,172 @@ function joinElo() {
     e.eloT = eloSum(e.games.filter(g => g.team));
     e.eloV = eloSum(e.games.filter(g => !g.team));
   }
+  buildBadges();
 }
 const findByNick = n => { const l = n.toLowerCase(); for (const e of S.index.values()) for (const k of e.names.keys()) if (k.toLowerCase() === l) return e; return null; };
 
-/* ---------- Player list (combobox) ---------- */
+/* ---------- Player list: scoreboard / groups / avatar grid ---------- */
+S.view = store.get('ftf:view') || 'list';      // list | groups | grid
+S.side = store.get('ftf:side') || 'team';      // team | vs | all
+S.psort = store.get('ftf:psort') || 'games';   // games | wr | recent | elo
+S.limit = 60;
+S.avCache = new Map(Object.entries(store.get('ftf:av') || {}));
+const relTime = t => {
+  const d = Math.floor((Date.now() / 1000 - t) / 86400);
+  if (d < 1) return 'today'; if (d < 2) return 'yesterday'; if (d < 14) return `${d} days ago`;
+  if (d < 60) return `${Math.round(d / 7)} weeks ago`; if (d < 365) return `${Math.round(d / 30)} months ago`;
+  const y = Math.round(d / 365); return y === 1 ? '1 year ago' : `${y} years ago`;
+};
+function sideStats(e, side = S.side) {
+  if (side === 'team') return { n: e.with, w: e.tw, l: e.tl, elo: e.eloT };
+  if (side === 'vs') return { n: e.vs, w: e.vw, l: e.vl, elo: e.eloV };
+  return { n: e.games.length, w: e.tw + e.vw, l: e.tl + e.vl, elo: (e.eloT ?? 0) + (e.eloV ?? 0) };
+}
+let BADGES = new Map();
+function buildBadges() {
+  BADGES = new Map();
+  const short = { best:'Best duo', lucky:'Lucky charm', omen:'Bad omen', ride:'Ride or die', nem:'Nemesis', vic:'Victim', riv:'Rival', old:'Old friend' };
+  for (const a of awards()) if (a.e && !BADGES.has(a.e.id)) BADGES.set(a.e.id, [short[a.key], a.hue]);
+}
+const badge = id => { const b = BADGES.get(id); return b ? `<span class="pbadge" style="--hue:${b[1]}">${b[0]}</span>` : ''; };
 function computeRows() {
   const q = $('#q').value, p = parseInput(q);
   if (p && p.kind === 'text') {
     const rows = [];
-    for (const e of S.index.values()) { const [s, name] = score(q, e); if (s >= .5) rows.push({ e, s, name }); }
-    rows.sort((a, b) => b.s - a.s || b.e.games.length - a.e.games.length);
-    $('#listHead').textContent = rows.length ? `${rows.length} similar nickname${rows.length > 1 ? 's' : ''} in your matches` : '';
-    return { rows: rows.slice(0, 80), q };
+    for (const e of S.index.values()) { const [sc, name] = score(q, e); if (sc >= .5) rows.push({ e, sc, name }); }
+    rows.sort((a, b) => b.sc - a.sc || b.e.games.length - a.e.games.length);
+    return { rows, q, head: rows.length ? `${rows.length} similar nickname${rows.length > 1 ? 's' : ''}` : '' };
   }
-  let all = [...S.index.values()];
-  if (S.tab === 'recent') all.sort((a, b) => b.last - a.last);
-  else if (S.tab === 'team') all = all.filter(e => e.tw + e.tl >= 5).sort((a, b) => (b.tw / (b.tw + b.tl)) - (a.tw / (a.tw + a.tl)) || b.with - a.with);
-  else if (S.tab === 'rivals') all = all.filter(e => e.vs >= 2).sort((a, b) => b.vs - a.vs || b.vl - a.vl);
-  else all.sort((a, b) => b.games.length - a.games.length);
-  $('#listHead').textContent = p ? 'Press Enter to open this profile link' :
-    S.tab === 'team' ? 'Best win rate as teammates (5+ games together)' :
-    S.tab === 'rivals' ? 'Players you faced most as opponents' :
-    S.tab === 'recent' ? 'Most recently played with' : `Most played with · ${S.index.size.toLocaleString()} players in total`;
-  return { rows: all.slice(0, 80).map(e => ({ e, name: e.nick })), q: '' };
+  let all = [...S.index.values()].filter(e => sideStats(e).n > 0);
+  const st = new Map(all.map(e => [e.id, sideStats(e)]));
+  const wr = e => { const x = st.get(e.id); return (x.w + x.l) ? x.w / (x.w + x.l) : 0; };
+  if (S.psort === 'wr') all = all.filter(e => { const x = st.get(e.id); return x.w + x.l >= 5; });
+  const key = { games: e => st.get(e.id).n, wr, recent: e => e.last, elo: e => st.get(e.id).elo ?? -1e9 }[S.psort];
+  all.sort((a, b) => key(b) - key(a) || st.get(b.id).n - st.get(a.id).n);
+  const who = { team:'teammates', vs:'opponents', all:'players' }[S.side];
+  return { rows: all.map(e => ({ e, name: e.nick })), q: '', head: p ? 'Press Enter to open this profile link' :
+    `${all.length.toLocaleString()} ${who}${S.psort === 'wr' ? ' with 5+ games' : ''}` };
 }
 function highlight(name, q) {
   const ql = q.trim().toLowerCase(), i = ql ? name.toLowerCase().indexOf(ql) : -1;
   return i < 0 ? esc(name) : esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + ql.length)) + '</mark>' + esc(name.slice(i + ql.length));
 }
+function statCell(e) {
+  const x = sideStats(e), side = $('#q').value && parseInput($('#q').value)?.kind === 'text' ? 'all' : S.side;
+  const y = side === S.side ? x : sideStats(e, side);
+  if (side === 'vs') return `<span class="rec ${y.w >= y.l ? 'W' : 'L'}" title="Your record against them">${y.w}–${y.l}</span>`;
+  if (S.psort === 'elo' && y.elo != null) return `<span class="${cls(y.elo)}" title="Elo won or lost">${sgn(y.elo)}</span>`;
+  const n = y.w + y.l; if (!n) return '<span class="muted">—</span>';
+  const r = Math.round(100 * y.w / n);
+  return `<span class="${r > 50 ? 'W' : r < 50 ? 'L' : ''}" title="Win rate (${y.w}–${y.l})">${r}%</span>`;
+}
+function rowHtml({ e, name }, i, q) {
+  const n = (q ? sideStats(e, 'all') : sideStats(e)).n;
+  const renamed = name !== e.nick ? ` · now ${esc(e.nick)}` : '';
+  return `<li class="sb" role="option" id="opt-${i}" data-id="${esc(e.id)}" aria-selected="${S.sel === e.id}">
+    <span class="rk" aria-hidden="true">${i + 1}</span>
+    <span class="nm"><span class="n">${highlight(name, q)}${badge(e.id)}</span><span class="s">${relTime(e.last)}${renamed}</span></span>
+    <span class="g" title="Games">${n}</span><span class="st">${statCell(e)}</span></li>`;
+}
+function cardHtml({ e, name }, i, q) {
+  const n = (q ? sideStats(e, 'all') : sideStats(e)).n, url = S.avCache.get(e.id) || e.avatar;
+  return `<li class="gc" role="option" id="opt-${i}" data-id="${esc(e.id)}" aria-selected="${S.sel === e.id}">
+    <span class="gav" data-av="${esc(e.id)}" style="background:hsl(${hue(e.nick)} 40% 32%)">${url ? `<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : esc((String(e.nick).replace(/[^\p{L}\p{N}]/gu, '') || '?').slice(0, 2).toUpperCase())}</span>
+    <span class="gn">${highlight(name, q)}</span>
+    <span class="gs">${n} · ${statCell(e)}</span>${BADGES.has(e.id) ? `<span class="gb" style="background:${BADGES.get(e.id)[1]}" title="${esc(BADGES.get(e.id)[0])}"></span>` : ''}</li>`;
+}
 function renderList() {
-  const { rows, q } = computeRows();
-  S.rows = rows; S.active = Math.min(S.active, rows.length - 1);
+  const { rows, q, head } = computeRows();
+  const vis = rows.slice(0, S.limit);
+  S.rows = vis; S.active = Math.min(S.active, vis.length - 1);
   $('#clr').classList.toggle('hidden', !$('#q').value);
-  const mode = q ? 'search' : S.tab;
+  const colB = S.side === 'vs' && !q ? 'Record' : S.psort === 'elo' && !q ? 'Elo' : 'Win %';
+  $('#listHead').innerHTML = `<span>${esc(head)}</span>${S.view !== 'grid' && rows.length ? `<span class="cols" aria-hidden="true"><span>Games</span><span>${colB}</span></span>` : ''}`;
+  $$('#viewSeg [data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === S.view));
+  $$('#sideSeg [data-side]').forEach(b => b.setAttribute('aria-pressed', b.dataset.side === S.side));
+  $('#psort').value = S.psort;
+  const list = $('#list');
+  list.className = 'list v-' + (S.view === 'grid' ? 'grid' : 'list');
   if (!rows.length) {
     const txt = $('#q').value.trim();
-    $('#list').innerHTML = txt
+    list.innerHTML = txt
       ? `<li class="empty" role="presentation">No similar nickname in your matches.<br><button class="btn ghost" type="button" id="exactBtn" style="margin-top:12px">Check “${esc(txt)}” on FACEIT</button></li>`
-      : `<li class="empty" role="presentation">Nobody here yet.</li>`;
+      : `<li class="empty" role="presentation">No players here yet. Try another filter.</li>`;
     $('#exactBtn')?.addEventListener('click', exactLookup);
-    $('#q').removeAttribute('aria-activedescendant');
+    $('#q').removeAttribute('aria-activedescendant'); $('#more2').classList.add('hidden');
     return;
   }
-  $('#list').innerHTML = rows.map(({ e, name }, i) => {
-    const renamed = name !== e.nick ? ` · now ${esc(e.nick)}` : '';
-    const n = e.tw + e.tl, wr = n ? Math.round(100 * e.tw / n) : null;
-    let big = e.games.length, small = 'games';
-    if (mode === 'team') { big = wr + '%'; small = `${e.tw}–${e.tl}`; }
-    if (mode === 'rivals') { big = `${e.vw}–${e.vl}`; small = 'your record'; }
-    return `<li class="opt" role="option" id="opt-${i}" data-id="${esc(e.id)}" aria-selected="${S.sel === e.id}">
-      ${avatar(e.nick, e.avatar, 'sm')}
-      <div style="flex:1">
-        <div class="n">${highlight(name, q)}</div>
-        <div class="s">${e.with} with · ${e.vs} vs · ${fmtShort(e.last)}${renamed}</div>
-        ${wr != null && mode !== 'rivals' ? `<div class="wl" aria-hidden="true"><i style="width:${wr}%;background:var(--win)"></i><i style="width:${100 - wr}%;background:var(--loss)"></i></div>` : ''}
-      </div>
-      <div class="c"><b class="${mode === 'rivals' ? (e.vw >= e.vl ? 'W' : 'L') : ''}">${big}</b><small>${small}</small></div>
-    </li>`;
-  }).join('');
+  let html;
+  if (S.view === 'grid') html = vis.map((r, i) => cardHtml(r, i, q)).join('');
+  else if (S.view === 'groups' && !q) {
+    const now = Date.now() / 1000, squadMin = S.side === 'vs' ? 3 : 10;
+    const groups = [
+      [S.side === 'vs' ? 'Your rivals' : 'Your squad', S.side === 'vs' ? `${squadMin}+ games against` : `${squadMin}+ games together`, r => sideStats(r.e).n >= squadMin],
+      ['Recent', 'played in the last 30 days', r => now - r.e.last < 30 * 86400],
+      ['Everyone else', '', () => true],
+    ];
+    const used = new Set(); let i = 0; html = '';
+    for (const [title, sub, test] of groups) {
+      const items = vis.filter(r => !used.has(r.e.id) && test(r)); if (!items.length) continue;
+      items.forEach(r => used.add(r.e.id));
+      html += `<li class="grp" role="presentation"><b>${title}</b><span>${items.length}${sub ? ' · ' + sub : ''}</span></li>`;
+      html += items.map(r => rowHtml(r, i++, q)).join('');
+    }
+    S.rows = vis.filter(r => used.has(r.e.id));
+    // keep keyboard order equal to visual order
+    const order = []; for (const [, , test] of groups) for (const r of vis) if (!order.includes(r) && test(r)) order.push(r);
+    S.rows = order;
+  } else html = vis.map((r, i) => rowHtml(r, i, q)).join('');
+  list.innerHTML = html;
+  $('#more2').classList.toggle('hidden', rows.length <= S.limit);
+  $('#more2').textContent = `Show more (${(rows.length - S.limit).toLocaleString()} left)`;
   setActive(S.active, false);
+  if (S.view === 'grid') observeAvatars();
 }
 function setActive(i, scroll = true) {
   S.active = i;
-  $$('#list .opt').forEach((o, k) => o.classList.toggle('active', k === i));
+  $$('#list [role=option]').forEach(o => o.classList.toggle('active', o.id === 'opt-' + i));
   const el = i >= 0 ? $('#opt-' + i) : null;
   if (el) { $('#q').setAttribute('aria-activedescendant', el.id); if (scroll) el.scrollIntoView({ block:'nearest' }); }
   else $('#q').removeAttribute('aria-activedescendant');
 }
+/* lazy avatars for the grid view */
+let avObs, avQueue = [], avBusy = 0;
+function observeAvatars() {
+  avObs?.disconnect();
+  avObs = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { avObs.unobserve(en.target); avQueue.push(en.target.dataset.av); pumpAvatars(); } }), { rootMargin: '200px' });
+  $$('#list .gav[data-av]').forEach(el => { if (!el.querySelector('img') && !S.avCache.has(el.dataset.av)) avObs.observe(el); });
+}
+let avSaveT;
+function pumpAvatars() {
+  while (avBusy < 3 && avQueue.length) {
+    const id = avQueue.shift(); if (S.avCache.has(id)) continue; avBusy++;
+    api('players/' + id).then(d => {
+      const url = d?.avatar || ''; S.avCache.set(id, url);
+      const e = S.index.get(id); if (e && url) e.avatar = url;
+      const el = $(`#list .gav[data-av="${CSS.escape(id)}"]`); if (el && url) el.innerHTML = `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer">`;
+      clearTimeout(avSaveT); avSaveT = setTimeout(() => { const ent = [...S.avCache.entries()].slice(-2500); store.set('ftf:av', Object.fromEntries(ent)); }, 1000);
+    }).catch(() => {}).finally(() => { avBusy--; pumpAvatars(); });
+  }
+}
 let deb;
-$('#q').addEventListener('input', () => { $('#notice').innerHTML = ''; S.active = -1; clearTimeout(deb); deb = setTimeout(renderList, 110); });
+$('#q').addEventListener('input', () => { $('#notice').innerHTML = ''; S.active = -1; S.limit = 60; clearTimeout(deb); deb = setTimeout(renderList, 110); });
 $('#q').addEventListener('keydown', ev => {
-  const n = S.rows.length;
-  if (ev.key === 'ArrowDown') { ev.preventDefault(); if (n) setActive((S.active + 1) % n); }
-  else if (ev.key === 'ArrowUp') { ev.preventDefault(); if (n) setActive(S.active <= 0 ? n - 1 : S.active - 1); }
-  else if (ev.key === 'Enter' && S.active >= 0 && S.rows[S.active]) { ev.preventDefault(); select(S.rows[S.active].e.id); }
+  const ids = $$('#list [role=option]').map(o => +o.id.slice(4));
+  const pos = ids.indexOf(S.active);
+  if (ev.key === 'ArrowDown') { ev.preventDefault(); if (ids.length) setActive(ids[(pos + 1) % ids.length]); }
+  else if (ev.key === 'ArrowUp') { ev.preventDefault(); if (ids.length) setActive(ids[pos <= 0 ? ids.length - 1 : pos - 1]); }
+  else if (ev.key === 'Enter' && S.active >= 0) { const o = $('#opt-' + S.active); if (o) { ev.preventDefault(); select(o.dataset.id); } }
   else if (ev.key === 'Escape' && $('#q').value) { ev.preventDefault(); clearSearch(); }
 });
 function clearSearch() { $('#q').value = ''; $('#notice').innerHTML = ''; S.active = -1; renderList(); $('#q').focus(); }
 $('#clr').addEventListener('click', clearSearch);
-$('#list').addEventListener('click', ev => { const o = ev.target.closest('.opt'); if (o) select(o.dataset.id); });
-function setTab(b) {
-  S.tab = b.dataset.tab;
-  $$('#tabs [role=tab]').forEach(t => { t.setAttribute('aria-selected', t === b); t.tabIndex = t === b ? 0 : -1; });
-  if (parseInput($('#q').value)?.kind === 'text') { $('#q').value = ''; $('#notice').innerHTML = ''; }
-  S.active = -1; renderList();
-}
-$('#tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-tab]'); if (b) setTab(b); });
-$('#tabs').addEventListener('keydown', ev => {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) return;
-  ev.preventDefault();
-  const tabs = $$('#tabs [role=tab]'), i = tabs.indexOf(document.activeElement);
-  const j = ev.key === 'Home' ? 0 : ev.key === 'End' ? tabs.length - 1 : (i + (ev.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-  tabs[j].focus(); setTab(tabs[j]);
-});
+$('#list').addEventListener('click', ev => { const o = ev.target.closest('[role=option]'); if (o) select(o.dataset.id); });
+$('#more2').addEventListener('click', () => { S.limit += 60; renderList(); });
+$('#viewSeg').addEventListener('click', ev => { const b = ev.target.closest('[data-view]'); if (!b) return; S.view = b.dataset.view; store.set('ftf:view', S.view); S.active = -1; renderList(); });
+$('#sideSeg').addEventListener('click', ev => { const b = ev.target.closest('[data-side]'); if (!b) return; S.side = b.dataset.side; store.set('ftf:side', S.side); S.active = -1; S.limit = 60;
+  if (parseInput($('#q').value)?.kind === 'text') { $('#q').value = ''; $('#notice').innerHTML = ''; } renderList(); });
+$('#psort').addEventListener('change', ev => { S.psort = ev.target.value; store.set('ftf:psort', S.psort); S.active = -1; S.limit = 60; renderList(); });
 document.addEventListener('keydown', ev => {
   if (ev.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('#app').classList.contains('hidden')) {
     ev.preventDefault(); $('#app').classList.remove('detail-open'); $('#q').focus(); $('#q').select();
@@ -355,7 +428,7 @@ function spy() {
 }
 function setNav(which) {
   $$('.bnav [data-nav]').forEach(b => b.toggleAttribute('aria-current', b.dataset.nav === which));
-  $('#dashBtn').setAttribute('aria-current', String(which === 'dash'));
+  $('#hdDash').setAttribute('aria-current', String(which === 'dash'));
 }
 
 /* =========================================================
@@ -419,9 +492,8 @@ function eloRangeStart() {
 }
 function renderDash() {
   S.sel = null; ++S.token;
-  $$('#list .opt').forEach(o => o.setAttribute('aria-selected', 'false'));
-  $('#dashBtn').setAttribute('aria-current', 'true');
-  updateUrl(null);
+  $$('#list [role=option]').forEach(o => o.setAttribute('aria-selected', 'false'));
+    updateUrl(null);
   const me = S.me, prof = me.prof || {}, g = prof.games?.[S.game] || {};
   const elo = g.faceit_elo ?? S.elo.at(-1)?.e, lvl = g.skill_level || (elo ? levelOf(elo) : null);
   const asc = S.elo, withElo = asc.filter(x => x.e != null);
@@ -669,7 +741,7 @@ async function select(id) {
   const e = S.index.get(id); if (!e) return;
   if (S.sel !== id) { S.f = { side:'all', res:'all', map:'all' }; S.sort = { key:'date', dir:-1 }; S.open.clear(); S.statLimit = 120; }
   S.sel = id; const token = ++S.token;
-  $$('#list .opt').forEach(o => o.setAttribute('aria-selected', o.dataset.id === id));
+  $$('#list [role=option]').forEach(o => o.setAttribute('aria-selected', o.dataset.id === id));
   $('#app').classList.add('detail-open');
   renderDetail(e);
   updateUrl(e);
@@ -677,7 +749,7 @@ async function select(id) {
   if (matchMedia('(max-width:900px)').matches) { scrollTo({ top:0 }); $('#detail').focus({ preventScroll:true }); }
   const rerender = () => { if (S.sel === id) renderDetail(e, true); };
   if (!e.prof) api('players/' + id).then(d => { if (!d) return; e.prof = d; e.avatar = d.avatar || e.avatar; rerender();
-    const li = $(`.opt[data-id="${CSS.escape(id)}"] .av`); if (li && e.avatar) li.outerHTML = avatar(e.nick, e.avatar, 'sm'); }).catch(() => {});
+    if (e.avatar) { S.avCache.set(id, e.avatar); const g = $(`#list .gav[data-av="${CSS.escape(id)}"]`); if (g) g.innerHTML = `<img src="${esc(e.avatar)}" alt="" referrerpolicy="no-referrer">`; } }).catch(() => {});
   if (!e.life) api(`players/${id}/stats/${S.game}`).then(d => { e.life = d?.lifetime || {}; rerender(); }).catch(() => { e.life = {}; });
   loadStats(e, token);
 }
@@ -915,7 +987,7 @@ document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && $('#app'
 const ro = new ResizeObserver(() => { if (S.sel) { const e = S.index.get(S.sel); if (e) drawActivity(e); } else drawElo(); });
 ro.observe($('#detail'));
 const openDash = () => { renderDash(); if (matchMedia('(max-width:900px)').matches) scrollTo({ top:0 }); $('#detail').focus({ preventScroll:true }); };
-$('#dashBtn').addEventListener('click', openDash);
+$('#hdDash').addEventListener('click', openDash);
 $('#meChip').addEventListener('click', openDash);
 
 /* =========================================================
@@ -948,7 +1020,7 @@ async function loadMe(meP, game, withNick) {
       setTimeout(async () => { try { const n = await syncAll(false, true); if (n) rerenderCurrent(); } catch {} setProg(''); }, 0);
     } else await syncAll(true);
     $('#setup').classList.add('hidden'); $('#app').classList.remove('hidden');
-    ['#meChip', '#refresh', '#change', '#bnav'].forEach(s => $(s).classList.remove('hidden'));
+    ['#meChip', '#refresh', '#change', '#bnav', '#hdDash'].forEach(s => $(s).classList.remove('hidden'));
     $('#meNick').textContent = S.me.nick; $('#meAv').outerHTML = avatar(S.me.nick, S.me.av, 'sm', 'meAv');
     renderList();
     announce(`Loaded ${S.matches.length} matches with ${S.index.size} players`);
@@ -1016,7 +1088,7 @@ $('#refresh').addEventListener('click', async () => {
 });
 $('#change').addEventListener('click', () => {
   $('#app').classList.add('hidden'); $('#setup').classList.remove('hidden');
-  ['#meChip', '#refresh', '#change', '#bnav'].forEach(s => $(s).classList.add('hidden'));
+  ['#meChip', '#refresh', '#change', '#bnav', '#hdDash'].forEach(s => $(s).classList.add('hidden'));
   S.sel = null; S.index = new Map(); S.matches = []; S.elo = []; clearTimeout(eloRetry.t); eloRetry.n = 0; S.me = null; $('#app').classList.remove('detail-open'); $('#q').value = ''; $('#notice').innerHTML = '';
   $('#detail').innerHTML = '';
   try { history.replaceState(null, '', location.pathname); } catch {}
